@@ -1,0 +1,1758 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Nokia Hand Arcade v2 — 11 games, hand gesture control</title>
+<meta name="description" content="11 browser mini-games controlled by hand gestures via webcam (MediaPipe). v2 adds sound, persistent high scores, pause, keyboard shortcuts, help overlay, and polish.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --lcd:#c3dc4e; --lcd-dark:#a9c33c; --pixel:#2b3a0a; --pixel-soft:#41560f;
+    --cream:#f4ffe6; --coral:#ff5d73; --panel:rgba(20,26,8,0.9);
+    --navy:#33375c; --navy-dark:#1c1e35; --navy-light:#4a4f80;
+    --trim:#c7c9e4; --trim-dark:#989bc4; --key-text:#2c2f52; --key-sub:#3c8f6a;
+    --accent:#9be564;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0; min-height:100%; background:radial-gradient(ellipse at 50% -10%, #1a1d33, #08090f 60%);
+    font-family:'Inter',sans-serif; color:var(--cream);
+    display:flex; align-items:flex-start; justify-content:center;
+    overflow-x:hidden; padding:28px 16px 40px;
+  }
+  .app-wrap{ display:flex; gap:30px; flex-wrap:wrap; align-items:flex-start; justify-content:center; max-width:920px; }
+
+  /* ===================== CONSOLE (screen + camera + legend) ===================== */
+  .console{ width:420px; max-width:94vw; }
+  .console-header{
+    display:flex; align-items:center; justify-content:space-between;
+    margin-bottom:10px; font-family:'Press Start 2P',monospace;
+  }
+  .console-header .title{ font-size:12px; color:var(--accent); display:flex; align-items:center; gap:8px; }
+  .console-header .title .icon{ font-size:18px; }
+  #menuBtn{
+    font-family:'Press Start 2P',monospace; font-size:9px; color:var(--cream);
+    background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.18);
+    padding:7px 10px; border-radius:6px; cursor:pointer;
+  }
+  #menuBtn:hover{ background:rgba(255,255,255,0.15); }
+  .console-screen{
+    position:relative; width:100%; aspect-ratio:380/460;
+    border-radius:10px; overflow:hidden; background:var(--lcd);
+    box-shadow:0 0 0 3px #1c1f3a, 0 20px 50px rgba(0,0,0,0.55);
+  }
+  canvas#game{ display:block; width:100%; height:100%; image-rendering:pixelated; touch-action:none; }
+  #scanlines{
+    position:absolute; inset:0; pointer-events:none;
+    background:repeating-linear-gradient(0deg, rgba(0,0,0,0.07) 0px, rgba(0,0,0,0.07) 1px, transparent 1px, transparent 3px);
+    mix-blend-mode:multiply; z-index:3;
+  }
+  #camWrap{
+    position:absolute; top:10px; right:10px; width:132px; height:99px;
+    border-radius:9px; overflow:hidden; border:2px solid rgba(43,58,10,0.55);
+    box-shadow:0 4px 12px rgba(0,0,0,0.4); background:#000; z-index:10;
+    transition:border-color 0.15s ease, opacity 0.2s ease;
+  }
+  #camWrap.flap{ border-color:var(--coral); }
+  #camWrap.hidden{ display:none; }
+  #camVideo{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); opacity:0.92; }
+  #camOverlay{ position:absolute; inset:0; width:100%; height:100%; }
+  #handHint{
+    position:absolute; left:10px; top:10px; z-index:10;
+    font-family:'Press Start 2P',monospace; font-size:7.5px; padding:6px 8px;
+    border-radius:5px; background:rgba(20,26,8,0.6); color:var(--cream); max-width:150px;
+  }
+  #handHint .dot{ display:inline-block; width:6px;height:6px;border-radius:50%; margin-right:5px; background:#ff5d73; vertical-align:middle; }
+  #handHint.ok .dot{ background:#7fe37f; }
+  #permOverlay{
+    position:absolute; inset:0; z-index:20; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    text-align:center; padding:26px; background:var(--panel); backdrop-filter:blur(2px);
+  }
+  #permOverlay.hidden{ display:none; }
+  #permOverlay h1{ font-family:'Press Start 2P',monospace; font-size:15px; margin:0 0 12px; line-height:1.5; }
+  #permOverlay p{ font-size:12px; line-height:1.7; color:rgba(244,255,230,0.85); max-width:280px; margin:0 0 16px; }
+  #permOverlay .wing{ font-size:34px; margin-bottom:8px; }
+  button.primary{
+    font-family:'Press Start 2P',monospace; font-size:10.5px; color:#141a08; background:var(--accent);
+    border:none; padding:11px 20px; border-radius:6px; cursor:pointer;
+    box-shadow:0 5px 0 #5f8f2e, 0 8px 16px rgba(0,0,0,0.35);
+  }
+  button.primary:active{ transform:translateY(4px); box-shadow:0 1px 0 #5f8f2e; }
+  .err{ color:#ffb4b4; font-size:11px; margin-top:-4px; }
+
+  .legend-panel{
+    margin-top:12px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08);
+    border-radius:10px; padding:12px 14px;
+  }
+  .legend-panel h3{
+    font-family:'Press Start 2P',monospace; font-size:10px; color:var(--accent); margin:0 0 10px;
+  }
+  .legend-cols{ display:flex; gap:18px; flex-wrap:wrap; }
+  .legend-col{ flex:1; min-width:150px; }
+  .legend-col strong{ font-size:10px; letter-spacing:0.08em; color:rgba(244,255,230,0.55); text-transform:uppercase; }
+  .legend-col ul{ margin:6px 0 0; padding-left:16px; font-size:12.5px; line-height:1.7; color:rgba(244,255,230,0.9); }
+
+  /* ===================== PHONE ===================== */
+  .phone{
+    position:relative; width:300px; max-width:80vw;
+    background:linear-gradient(160deg, var(--navy-light), var(--navy) 42%, var(--navy-dark) 100%);
+    border-radius:34px 34px 50px 50px;
+    padding:16px 16px 22px;
+    box-shadow:0 0 0 2px rgba(255,255,255,0.05) inset, 0 30px 65px rgba(0,0,0,0.6);
+  }
+  .phone-top{ display:flex; justify-content:center; gap:7px; margin-bottom:6px; }
+  .phone-top span{ width:4px;height:4px;border-radius:50%; background:rgba(255,255,255,0.18); }
+  .phone-brand{
+    text-align:center; font-family:'Press Start 2P',monospace; font-size:8px;
+    letter-spacing:0.15em; color:rgba(199,201,228,0.65); margin-bottom:10px;
+  }
+  .phone-screen-bezel{
+    background:linear-gradient(160deg, var(--trim), var(--trim-dark));
+    border-radius:12px; padding:8px;
+    box-shadow:0 2px 0 rgba(255,255,255,0.25) inset, 0 5px 14px rgba(0,0,0,0.35) inset, 0 3px 0 rgba(0,0,0,0.25);
+  }
+  .phone-screen{
+    position:relative; width:100%; aspect-ratio:230/130; border-radius:4px; overflow:hidden;
+    background:var(--lcd); box-shadow:0 0 0 2px #1c1f3a inset;
+    font-family:'Press Start 2P',monospace; color:var(--pixel);
+    display:flex; flex-direction:column; padding:8px 9px;
+  }
+  .phone-screen .statusrow{ display:flex; justify-content:space-between; font-size:7px; margin-bottom:6px; opacity:0.85; }
+  .phone-screen .glabel{ font-size:9px; margin-bottom:4px; }
+  .phone-screen .gscore{ font-size:13px; }
+  .softkeys{ display:flex; justify-content:space-between; align-items:center; padding:0 4px; margin:12px 0 10px; }
+  .softkey{
+    width:40px;height:40px;border-radius:50%; border:none; cursor:pointer;
+    background:linear-gradient(160deg, var(--trim), var(--trim-dark)); color:var(--key-text); font-size:14px;
+    display:flex; align-items:center; justify-content:center;
+    box-shadow:0 3px 0 rgba(0,0,0,0.3), 0 1px 0 rgba(255,255,255,0.3) inset;
+  }
+  .softkey:active{ transform:translateY(2px); box-shadow:0 1px 0 rgba(0,0,0,0.3); }
+  .navpad{ width:46px;height:30px;border-radius:18px; background:linear-gradient(160deg, var(--trim), var(--trim-dark)); box-shadow:0 3px 0 rgba(0,0,0,0.3), 0 1px 0 rgba(255,255,255,0.3) inset; }
+  .keypad{ display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .key{
+    position:relative; height:44px; border-radius:50%/44%; border:none; cursor:pointer;
+    background:linear-gradient(160deg, var(--trim), var(--trim-dark)); color:var(--key-text);
+    font-family:'Press Start 2P',monospace; font-size:13px;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px;
+    box-shadow:0 3px 0 rgba(0,0,0,0.3), 0 1px 0 rgba(255,255,255,0.35) inset;
+  }
+  .key .sub{ font-family:'Inter',sans-serif; font-size:6px; font-weight:700; letter-spacing:0.06em; color:var(--key-sub); }
+  .key:active{ transform:translateY(2px); box-shadow:0 1px 0 rgba(0,0,0,0.3); }
+  .key.active-dir{ background:linear-gradient(160deg,#dff28f,#a9c33c); }
+</style>
+</head>
+<body>
+
+<div class="app-wrap">
+
+  <!-- ============ CONSOLE: the real functional game area, beside the phone ============ -->
+  <div class="console">
+    <div class="v2-topbar">
+      <span id="v2TopInfo">NOKIA HAND ARCADE v2 · 11 GAMES</span>
+      <div class="btns">
+        <button class="mini-btn" id="btnSound" title="Mute/unmute (M)">SND:ON</button>
+        <button class="mini-btn" id="btnPause" title="Pause (P)">PAUSE</button>
+        <button class="mini-btn" id="btnHelp" title="Help (H)">HELP</button>
+        <button class="mini-btn" id="btnMenuTop" title="Menu (Esc)">MENU</button>
+      </div>
+    </div>
+    <div class="console-header">
+      <div class="title"><span class="icon" id="hdrIcon">🎮</span><span id="hdrName">MENU</span></div>
+      <button id="menuBtn">‹ MENU</button>
+    </div>
+    <div class="console-screen">
+      <canvas id="game" width="380" height="460" tabindex="0"></canvas>
+      <div class="v2-overlay" id="pauseOverlay">
+        <h2>PAUSED</h2>
+        <p>Press P / Esc to resume, or use buttons below.</p>
+        <div class="row">
+          <button class="mini-btn" id="resumeBtn">RESUME</button>
+          <button class="mini-btn" id="quitBtn">QUIT TO MENU</button>
+        </div>
+      </div>
+      <div class="v2-overlay" id="helpOverlay">
+        <h2>HELP</h2>
+        <p style="text-align:left">
+          Menu: move hand up/down to highlight, hold fist to select.<br>
+          Keyboard: Up/Down highlight, Enter/Space select, 1-9/0 quick-pick.<br>
+          In game: P pause, R restart, M mute, Esc menu.<br>
+          Each game shows its own gesture/key legend below.
+        </p>
+        <div class="row"><button class="mini-btn" id="helpCloseBtn">CLOSE</button></div>
+      </div>
+      <div class="v2-toast" id="toast"></div>
+      <div id="scanlines"></div>
+      <div id="camWrap">
+        <video id="camVideo" autoplay playsinline muted></video>
+        <canvas id="camOverlay" width="132" height="99"></canvas>
+      </div>
+      <div id="handHint"><span class="dot"></span><span id="handHintText">no hand</span></div>
+
+      <div id="permOverlay">
+        <div class="wing">🕹️</div>
+        <h1>HAND ARCADE</h1>
+        <p>Six classic games, one webcam. Turn on your camera, then use hand gestures — every game has its own, shown in the panel below once you pick one.</p>
+        <button class="primary" id="startCamBtn">Turn on camera</button>
+        <p class="err" id="camErr"></p>
+      </div>
+    </div>
+
+    <div class="v2-hud"><span id="hudHint">Hand control ready</span><span id="hudHigh">HI: -</span></div>
+    <div class="legend-panel">
+      <h3 id="legendTitle">HOW TO PLAY — MENU</h3>
+      <div class="legend-cols">
+        <div class="legend-col"><strong>Gesture</strong><ul id="legendGestures"></ul></div>
+        <div class="legend-col"><strong>Keys / Keypad</strong><ul id="legendKeys"></ul></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ PHONE: realistic shell, physical fallback input ============ -->
+  <div class="phone">
+    <div class="phone-top"><span></span><span></span><span></span><span></span><span></span></div>
+    <div class="phone-brand">NOKIA · 3350</div>
+    <div class="phone-screen-bezel">
+      <div class="phone-screen">
+        <div class="statusrow"><span>▂▄▆█</span><span id="phoneClock">●●</span></div>
+        <div class="glabel" id="phoneGameLabel">MENU</div>
+        <div class="gscore" id="phoneScore">-</div>
+      </div>
+    </div>
+    <div class="softkeys">
+      <button class="softkey" id="gearKey" title="toggle camera preview">⚙</button>
+      <div class="navpad"></div>
+      <button class="softkey" id="backKey" title="back to menu">↩</button>
+    </div>
+    <div class="keypad">
+      <button class="key" data-num="1">1</button>
+      <button class="key" data-num="2">2<span class="sub">ABC</span></button>
+      <button class="key" data-num="3">3<span class="sub">DEF</span></button>
+      <button class="key" data-num="4">4<span class="sub">GHI</span></button>
+      <button class="key" data-num="5">5<span class="sub">JKL</span></button>
+      <button class="key" data-num="6">6<span class="sub">MNO</span></button>
+      <button class="key" data-num="7">7<span class="sub">PQRS</span></button>
+      <button class="key" data-num="8">8<span class="sub">TUV</span></button>
+      <button class="key" data-num="9">9<span class="sub">WXYZ</span></button>
+      <button class="key" data-num="star">✳</button>
+      <button class="key" data-num="0">0</button>
+      <button class="key" data-num="hash">#</button>
+    </div>
+  </div>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script>
+'use strict';
+/* =========================================================================
+   SHARED CANVAS / UTILS
+   ========================================================================= */
+const gameCanvas = document.getElementById('game');
+const ctx = gameCanvas.getContext('2d');
+const CW = gameCanvas.width, CH = gameCanvas.height;
+
+const camVideo = document.getElementById('camVideo');
+const camOverlay = document.getElementById('camOverlay');
+const camCtx = camOverlay.getContext('2d');
+const camWrap = document.getElementById('camWrap');
+const handHint = document.getElementById('handHint');
+const handHintText = document.getElementById('handHintText');
+const permOverlay = document.getElementById('permOverlay');
+const camErr = document.getElementById('camErr');
+const hdrIcon = document.getElementById('hdrIcon');
+const hdrName = document.getElementById('hdrName');
+const legendTitle = document.getElementById('legendTitle');
+const legendGestures = document.getElementById('legendGestures');
+const legendKeys = document.getElementById('legendKeys');
+const phoneGameLabel = document.getElementById('phoneGameLabel');
+const phoneScore = document.getElementById('phoneScore');
+
+function lerp(a,b,t){ return a + (b-a)*t; }
+function clamp(v,lo,hi){ return Math.max(lo, Math.min(hi, v)); }
+function dist(x1,y1,x2,y2){ return Math.hypot(x2-x1, y2-y1); }
+function segPointDist(x1,y1,x2,y2,px,py){
+  const dx=x2-x1, dy=y2-y1;
+  const len2 = dx*dx+dy*dy;
+  if(len2===0) return dist(x1,y1,px,py);
+  let t = ((px-x1)*dx + (py-y1)*dy)/len2;
+  t = clamp(t,0,1);
+  return dist(x1+dx*t, y1+dy*t, px, py);
+}
+function drawPrompt(title, lines, accent){
+  accent = accent || '#9be564';
+  ctx.save();
+  ctx.fillStyle = 'rgba(20,26,8,0.74)';
+  ctx.fillRect(0,0,CW,CH);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = accent;
+  ctx.font = "15px 'Press Start 2P'";
+  ctx.fillText(title, CW/2, CH/2 - 34 - (lines.length>2 ? 10:0));
+  ctx.font = "9px 'Press Start 2P'";
+  ctx.fillStyle = '#f4ffe6';
+  (lines||[]).forEach((l,i)=> ctx.fillText(l, CW/2, CH/2 - 4 + i*22));
+  ctx.restore();
+}
+function fingerPattern(lm){
+  const tips=[8,12,16,20], pips=[6,10,14,18];
+  return tips.map((t,i)=> lm[t].y < lm[pips[i]].y - 0.02);
+}
+function countExtended(pattern){ return pattern.filter(Boolean).length; }
+
+const UP={x:0,y:-1}, DOWN={x:0,y:1}, LEFT={x:-1,y:0}, RIGHT={x:1,y:0};
+
+/* =========================================================================
+   GAME: SNAKE — 1/2/3/4 fingers = up/right/down/left, fist = start
+   ========================================================================= */
+function makeSnakeGame(){
+  const CELL=20, COLS=CW/CELL, ROWS=CH/CELL;
+  let snake=[], dirCur=RIGHT, desired=RIGHT, food=null, score=0;
+  let best = Number(localStorage.getItem('ha_snake_best')||0);
+  let tickMs=165, lastTick=0, particles=[];
+  const START_MS=165, MIN_MS=75, SPEEDUP=3;
+  const DIR_MAP={1:UP,2:RIGHT,3:DOWN,4:LEFT};
+
+  function fullReset(){
+    const midY=Math.floor(ROWS/2), sx=Math.floor(COLS/2)-2;
+    snake=[{x:sx-1,y:midY},{x:sx,y:midY},{x:sx+1,y:midY},{x:sx+2,y:midY}];
+    dirCur=RIGHT; desired=RIGHT; score=0; tickMs=START_MS; lastTick=performance.now(); particles=[];
+    spawnFood();
+  }
+  function spawnFood(){
+    let fx,fy,hit;
+    do{ fx=Math.floor(Math.random()*COLS); fy=Math.floor(Math.random()*ROWS);
+        hit=snake.some(s=>s.x===fx && s.y===fy); } while(hit);
+    food={x:fx,y:fy};
+  }
+  function isOpp(a,b){ return a.x===-b.x && a.y===-b.y; }
+
+  const game = {
+    id:'snake', name:'Snake', icon:'🐍',
+    legend:{
+      gestures:['☝ 1 finger = up','✌ 2 fingers = right','🤟 3 fingers = down','🖖 4 fingers = left','✊ fist held = start / retry'],
+      keys:['Arrow keys = steer','Keypad 2/4/6/8 = steer','5 or Space = start']
+    },
+    state:'ready',
+    scoreText(){ return String(score); },
+    init(){ this.state='ready'; fullReset(); },
+    confirmGesture(){ fullReset(); this.state='playing'; },
+    onHandFrame(hd){ if(DIR_MAP[hd.fingerCount]) desired = DIR_MAP[hd.fingerCount]; },
+    gestureStatusText(hd){ return hd.fingerCount + (hd.fingerCount===1?' finger':' fingers'); },
+    onKeyDown(code){
+      if(code==='ArrowUp') desired=UP;
+      else if(code==='ArrowDown') desired=DOWN;
+      else if(code==='ArrowLeft') desired=LEFT;
+      else if(code==='ArrowRight') desired=RIGHT;
+    },
+    onDigit(n){
+      if(n===2) desired=UP; else if(n===8) desired=DOWN;
+      else if(n===4) desired=LEFT; else if(n===6) desired=RIGHT;
+    },
+    tick(now){
+      if(this.state!=='playing') return;
+      if(now-lastTick < tickMs) return;
+      lastTick = now;
+      if(!isOpp(desired,dirCur) || snake.length===1) dirCur=desired;
+      const head=snake[snake.length-1];
+      const nx=head.x+dirCur.x, ny=head.y+dirCur.y;
+      if(nx<0||nx>=COLS||ny<0||ny>=ROWS){ this.endRound(); return; }
+      if(snake.some(s=>s.x===nx&&s.y===ny)){ this.endRound(); return; }
+      snake.push({x:nx,y:ny});
+      if(food && nx===food.x && ny===food.y){
+        score++; tickMs=Math.max(MIN_MS, START_MS-score*SPEEDUP);
+        for(let i=0;i<8;i++) particles.push({x:nx*CELL+CELL/2,y:ny*CELL+CELL/2,vx:(Math.random()-0.5)*3,vy:(Math.random()-0.5)*3,life:1});
+        spawnFood();
+      } else snake.shift();
+      particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.life-=0.05;});
+      particles=particles.filter(p=>p.life>0);
+    },
+    endRound(){
+      this.state='gameover';
+      if(score>best){ best=score; localStorage.setItem('ha_snake_best', String(best)); }
+    },
+    draw(){
+      ctx.fillStyle='#c3dc4e'; ctx.fillRect(0,0,CW,CH);
+      ctx.strokeStyle='rgba(43,58,10,0.07)'; ctx.lineWidth=1;
+      for(let c=0;c<=COLS;c++){ ctx.beginPath(); ctx.moveTo(c*CELL,0); ctx.lineTo(c*CELL,CH); ctx.stroke(); }
+      for(let r=0;r<=ROWS;r++){ ctx.beginPath(); ctx.moveTo(0,r*CELL); ctx.lineTo(CW,r*CELL); ctx.stroke(); }
+      if(food){ ctx.fillStyle='#2b3a0a'; ctx.beginPath(); ctx.arc(food.x*CELL+CELL/2, food.y*CELL+CELL/2, 8, 0, Math.PI*2); ctx.fill(); }
+      ctx.fillStyle='#2b3a0a';
+      snake.forEach((s,i)=>{ const pad=(i===snake.length-1)?1:2; ctx.fillRect(s.x*CELL+pad, s.y*CELL+pad, CELL-pad*2, CELL-pad*2); });
+      particles.forEach(p=>{ ctx.globalAlpha=Math.max(0,p.life); ctx.fillStyle='#41560f'; ctx.fillRect(p.x-2,p.y-2,4,4); });
+      ctx.globalAlpha=1;
+      ctx.textAlign='left'; ctx.font="13px 'Press Start 2P'"; ctx.fillStyle='#2b3a0a';
+      ctx.fillText('SCORE '+score, 10, 22);
+      if(this.state==='ready') drawPrompt('SNAKE', ['fist / 5 / space','to start']);
+      else if(this.state==='gameover') drawPrompt('GAME OVER', ['score '+score, 'best '+best, 'fist / 5 to retry']);
+    }
+  };
+  return game;
+}
+
+/* =========================================================================
+   GAME: FLAPPY BIRD — hand height = bird height, fist = start; Space = flap
+   ========================================================================= */
+function makeFlappyGame(){
+  const BIRD_X=90, GRAVITY=0.45, FLAP_IMPULSE=-8.4, PIPE_W=58, PIPE_GAP=158, BASE_SPEED=2.6, PIPE_EVERY=100, GROUND_H=46;
+  let birdY=CH/2, birdVel=0, pipes=[], particles=[], score=0, frame=0, speed=BASE_SPEED, handTargetY=null;
+  let best = Number(localStorage.getItem('ha_flappy_best')||0);
+  const TOP_MARGIN=24, BOT_MARGIN=GROUND_H+24, SMOOTH=0.3;
+
+  function fullReset(){
+    birdY=CH/2; birdVel=0; pipes=[]; particles=[]; score=0; frame=0; speed=BASE_SPEED; handTargetY=null;
+  }
+  function spawnPipe(){
+    const margin=50;
+    const gapY = margin + Math.random()*(CH-GROUND_H-margin*2-PIPE_GAP);
+    pipes.push({x:CW+10, gapY, scored:false});
+  }
+  function mapHandToY(ny){
+    const c=clamp(ny,0,1);
+    return TOP_MARGIN + c*(CH-TOP_MARGIN-BOT_MARGIN);
+  }
+
+  const game = {
+    id:'flappy', name:'Flappy Bird', icon:'🐦',
+    legend:{
+      gestures:['✋ hand height = bird height','(move up/down, bird follows)','✊ fist held = start / retry'],
+      keys:['Space = flap (no-hand mode)','5 or Enter = start']
+    },
+    state:'ready',
+    scoreText(){ return String(score); },
+    init(){ this.state='ready'; fullReset(); },
+    confirmGesture(){ fullReset(); this.state='playing'; },
+    onHandFrame(hd){ handTargetY = mapHandToY(hd.dispNy); },
+    gestureStatusText(){ return 'steering'; },
+    onKeyDown(code){
+      if(code==='Space'){ handTargetY=null; birdVel=FLAP_IMPULSE; }
+    },
+    onDigit(n){ if(n===5){ handTargetY=null; birdVel=FLAP_IMPULSE; } },
+    tick(now){
+      if(this.state!=='playing') return;
+      if(handTargetY!==null){
+        const d = handTargetY - birdY;
+        birdY += d*SMOOTH; birdVel = d*SMOOTH;
+      } else {
+        birdVel += GRAVITY; birdY += birdVel;
+      }
+      frame++;
+      if(frame % PIPE_EVERY === 0) spawnPipe();
+      speed = BASE_SPEED + Math.min(2, score*0.06);
+      pipes.forEach(p=> p.x -= speed);
+      pipes = pipes.filter(p=> p.x + PIPE_W > -20);
+      pipes.forEach(p=>{ if(!p.scored && p.x+PIPE_W < BIRD_X){ p.scored=true; score++; } });
+      if(birdY-14<0 || birdY+14>CH-GROUND_H){ this.endRound(); return; }
+      for(const p of pipes){
+        if(BIRD_X+14>p.x && BIRD_X-14<p.x+PIPE_W){
+          if(birdY-14<p.gapY || birdY+14>p.gapY+PIPE_GAP){ this.endRound(); return; }
+        }
+      }
+      particles.forEach(pt=>{pt.x-=speed;pt.life-=0.03;});
+      particles=particles.filter(pt=>pt.life>0);
+    },
+    endRound(){
+      this.state='gameover';
+      if(score>best){ best=score; localStorage.setItem('ha_flappy_best', String(best)); }
+    },
+    draw(){
+      const g=ctx.createLinearGradient(0,0,0,CH);
+      g.addColorStop(0,'#1b1035'); g.addColorStop(0.55,'#6a2c70'); g.addColorStop(1,'#ff8a5b');
+      ctx.fillStyle=g; ctx.fillRect(0,0,CW,CH);
+      ctx.fillStyle='rgba(255,255,255,0.10)';
+      for(let i=0;i<3;i++){
+        const cx=((frame*0.25+i*160)%(CW+140))-70, cy=80+i*60;
+        ctx.beginPath(); ctx.ellipse(cx,cy,40,14,0,0,Math.PI*2); ctx.ellipse(cx+26,cy+4,30,11,0,0,Math.PI*2); ctx.fill();
+      }
+      ctx.fillStyle='#2a9d8f22'; ctx.fillRect(0,CH-GROUND_H,CW,GROUND_H);
+      ctx.fillStyle='#1d6f5a'; ctx.fillRect(0,CH-GROUND_H,CW,7);
+      pipes.forEach(p=>{
+        ctx.fillStyle='#0c8f6e';
+        ctx.fillRect(p.x,0,PIPE_W,p.gapY);
+        ctx.fillRect(p.x,p.gapY+PIPE_GAP,PIPE_W,CH-GROUND_H-(p.gapY+PIPE_GAP));
+        ctx.fillStyle='#4fd8ae';
+        ctx.fillRect(p.x,p.gapY-9,PIPE_W,9);
+        ctx.fillRect(p.x,p.gapY+PIPE_GAP,PIPE_W,9);
+      });
+      ctx.save();
+      ctx.translate(BIRD_X, birdY);
+      const rot=clamp(birdVel*0.08,-0.5,1.1);
+      ctx.rotate(rot);
+      ctx.fillStyle='#ffd23f'; ctx.strokeStyle='#2b1055'; ctx.lineWidth=2.2;
+      ctx.beginPath(); ctx.ellipse(0,0,14,11,0,0,Math.PI*2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle='#ff8a5b';
+      ctx.beginPath(); ctx.moveTo(12,-2); ctx.lineTo(22,1); ctx.lineTo(12,4); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle='#2b1055'; ctx.beginPath(); ctx.arc(5,-3,2,0,Math.PI*2); ctx.fill();
+      ctx.restore();
+      ctx.textAlign='left'; ctx.font="13px 'Press Start 2P'"; ctx.fillStyle='#fff6e8';
+      ctx.fillText('SCORE '+score, 10, 24);
+      if(this.state==='ready') drawPrompt('FLAPPY BIRD', ['fist / 5 / enter','to start']);
+      else if(this.state==='gameover') drawPrompt('YOU CRASHED', ['score '+score, 'best '+best, 'fist / 5 to retry']);
+    }
+  };
+  return game;
+}
+
+/* =========================================================================
+   GAME: FRUIT NINJA — swipe (hand or mouse) slices fruit, avoid bombs
+   ========================================================================= */
+function makeFruitGame(){
+  let fruits=[], trail=[], particles=[], score=0, lives=3, spawnTimer=0;
+  let best = Number(localStorage.getItem('ha_fruit_best')||0);
+  const GRAVITY=0.28, TYPES=[{c:'#ff5d73'},{c:'#ffd23f'},{c:'#4fd8ae'},{c:'#ff8a5b'}];
+
+  function fullReset(){ fruits=[]; trail=[]; particles=[]; score=0; lives=3; spawnTimer=0; }
+  function spawnFruit(){
+    const isBomb = Math.random()<0.16;
+    const x = 40 + Math.random()*(CW-80);
+    fruits.push({
+      x, y:CH+20, vx:(Math.random()-0.5)*2.4, vy:-(9+Math.random()*3),
+      r: isBomb?16:15, bomb:isBomb, type:TYPES[Math.floor(Math.random()*TYPES.length)], rot:0, rotV:(Math.random()-0.5)*0.2
+    });
+  }
+  function updateBlade(x,y,now,gameRef){
+    trail.push({x,y,t:now});
+    while(trail.length>7) trail.shift();
+    trail = trail.filter(p=> now-p.t < 220);
+    if(trail.length>=2){
+      const a=trail[trail.length-2], b=trail[trail.length-1];
+      const speed = dist(a.x,a.y,b.x,b.y);
+      if(speed>6){
+        fruits.forEach(f=>{
+          if(f.sliced) return;
+          if(segPointDist(a.x,a.y,b.x,b.y,f.x,f.y) < f.r+6){
+            f.sliced=true;
+            if(f.bomb){
+              lives--;
+              for(let i=0;i<10;i++) particles.push({x:f.x,y:f.y,vx:(Math.random()-0.5)*5,vy:(Math.random()-0.5)*5,life:1,c:'#333'});
+              if(lives<=0) gameRef.endRound();
+            } else {
+              score++;
+              for(let i=0;i<8;i++) particles.push({x:f.x,y:f.y,vx:(Math.random()-0.5)*4,vy:(Math.random()-0.5)*4,life:1,c:f.type.c});
+            }
+          }
+        });
+      }
+    }
+  }
+
+  const game = {
+    id:'fruit', name:'Fruit Ninja', icon:'🍉',
+    legend:{
+      gestures:['🖐 swipe hand fast = slice','avoid the dark bombs 💣','✊ fist held = start / retry'],
+      keys:['Click + drag mouse = slice','5 or Space = start']
+    },
+    state:'ready',
+    scoreText(){ return String(score); },
+    init(){ this.state='ready'; fullReset(); },
+    confirmGesture(){ fullReset(); this.state='playing'; },
+    onHandFrame(hd){
+      const x = hd.indexTip.x*CW, y = hd.indexTip.y*CH;
+      updateBlade(x,y,hd.now,this);
+    },
+    gestureStatusText(){ return 'slicing'; },
+    onMouseMove(x,y,down){ if(down) updateBlade(x,y,performance.now(),this); },
+    tick(now){
+      if(this.state!=='playing') return;
+      spawnTimer -= 1;
+      if(spawnTimer<=0){ spawnFruit(); spawnTimer = 46 - Math.min(24, score*0.6); }
+      fruits.forEach(f=>{ f.vy+=GRAVITY; f.x+=f.vx; f.y+=f.vy; f.rot+=f.rotV; });
+      fruits = fruits.filter(f=> !(f.sliced) && f.y < CH+40);
+      // missed fruit (fell without being sliced) - no penalty, bombs falling off are fine too
+      particles.forEach(p=>{ p.x+=p.vx; p.y+=p.vy; p.vy+=0.15; p.life-=0.04; });
+      particles = particles.filter(p=>p.life>0);
+    },
+    endRound(){
+      this.state='gameover';
+      if(score>best){ best=score; localStorage.setItem('ha_fruit_best', String(best)); }
+    },
+    draw(){
+      ctx.fillStyle='#12331f'; ctx.fillRect(0,0,CW,CH);
+      ctx.fillStyle='rgba(255,255,255,0.03)';
+      for(let i=0;i<5;i++) ctx.fillRect(i*80,0,1,CH);
+      if(trail.length>1){
+        ctx.strokeStyle='rgba(199,255,120,0.85)'; ctx.lineWidth=4; ctx.lineCap='round';
+        ctx.beginPath(); ctx.moveTo(trail[0].x,trail[0].y);
+        for(let i=1;i<trail.length;i++) ctx.lineTo(trail[i].x,trail[i].y);
+        ctx.stroke();
+      }
+      fruits.forEach(f=>{
+        ctx.save(); ctx.translate(f.x,f.y); ctx.rotate(f.rot);
+        if(f.bomb){
+          ctx.fillStyle='#1c1c1c'; ctx.beginPath(); ctx.arc(0,0,f.r,0,Math.PI*2); ctx.fill();
+          ctx.strokeStyle='#ff8a5b'; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(0,-f.r); ctx.lineTo(4,-f.r-8); ctx.stroke();
+        } else {
+          ctx.fillStyle=f.type.c; ctx.beginPath(); ctx.arc(0,0,f.r,0,Math.PI*2); ctx.fill();
+          ctx.fillStyle='rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.arc(-f.r*0.3,-f.r*0.3,f.r*0.3,0,Math.PI*2); ctx.fill();
+        }
+        ctx.restore();
+      });
+      particles.forEach(p=>{ ctx.globalAlpha=Math.max(0,p.life); ctx.fillStyle=p.c; ctx.beginPath(); ctx.arc(p.x,p.y,3,0,Math.PI*2); ctx.fill(); });
+      ctx.globalAlpha=1;
+      ctx.textAlign='left'; ctx.font="13px 'Press Start 2P'"; ctx.fillStyle='#eaffe0';
+      ctx.fillText('SCORE '+score, 10, 24);
+      ctx.textAlign='right'; ctx.fillText('♥'.repeat(Math.max(0,lives)), CW-10, 24);
+      if(this.state==='ready') drawPrompt('FRUIT NINJA', ['fist / 5 / space','to start']);
+      else if(this.state==='gameover') drawPrompt('SLICED UP', ['score '+score, 'best '+best, 'fist / 5 to retry']);
+    }
+  };
+  return game;
+}
+
+/* =========================================================================
+   GAME: PONG — hand height = paddle height, fist = start, first to 5
+   ========================================================================= */
+function makePongGame(){
+  const PAD_W=10, PAD_H=64, MARGIN=18, WIN_SCORE=5;
+  let py=CH/2, ay=CH/2, ballX=CW/2, ballY=CH/2, ballVX=4, ballVY=2.4;
+  let pScore=0, aScore=0, handTargetY=null, upHeld=false, downHeld=false;
+  let bestStreak = Number(localStorage.getItem('ha_pong_best')||0);
+
+  function serve(dir){
+    ballX=CW/2; ballY=CH/2;
+    ballVX = 4*(dir||(Math.random()<0.5?-1:1)); ballVY=(Math.random()-0.5)*4;
+  }
+  function fullReset(){ py=CH/2; ay=CH/2; pScore=0; aScore=0; handTargetY=null; serve(); }
+
+  const game = {
+    id:'pong', name:'Hand Pong', icon:'🏓',
+    legend:{
+      gestures:['✋ hand height = paddle height','✊ fist held = start / next match'],
+      keys:['↑ / ↓ = move paddle','5 or Space = start']
+    },
+    state:'ready',
+    scoreText(){ return pScore+' - '+aScore; },
+    init(){ this.state='ready'; fullReset(); },
+    confirmGesture(){ fullReset(); this.state='playing'; },
+    onHandFrame(hd){ handTargetY = clamp(hd.dispNy,0,1) * (CH-PAD_H) + PAD_H/2; },
+    gestureStatusText(){ return 'steering'; },
+    onKeyDown(code){ if(code==='ArrowUp') upHeld=true; else if(code==='ArrowDown') downHeld=true; },
+    onKeyUp(code){ if(code==='ArrowUp') upHeld=false; else if(code==='ArrowDown') downHeld=false; },
+    onDigit(n){ if(n===2) handTargetY=Math.max(PAD_H/2,(handTargetY||py)-40); else if(n===8) handTargetY=Math.min(CH-PAD_H/2,(handTargetY||py)+40); },
+    tick(now){
+      if(this.state!=='playing') return;
+      if(handTargetY!==null) py = lerp(py, handTargetY, 0.3);
+      if(upHeld) py -= 5;
+      if(downHeld) py += 5;
+      py = clamp(py, PAD_H/2, CH-PAD_H/2);
+      const aTarget = ballY;
+      ay = lerp(ay, aTarget, 0.06);
+      ay = clamp(ay, PAD_H/2, CH-PAD_H/2);
+      ballX += ballVX; ballY += ballVY;
+      if(ballY<8 || ballY>CH-8) ballVY*=-1;
+      if(ballX < MARGIN+PAD_W && Math.abs(ballY-py)<PAD_H/2+6 && ballVX<0){
+        ballVX = Math.abs(ballVX)*1.03; ballVY += (ballY-py)*0.05;
+      }
+      if(ballX > CW-MARGIN-PAD_W && Math.abs(ballY-ay)<PAD_H/2+6 && ballVX>0){
+        ballVX = -Math.abs(ballVX)*1.03; ballVY += (ballY-ay)*0.05;
+      }
+      if(ballX<0){ aScore++; serve(1); }
+      if(ballX>CW){ pScore++; serve(-1); }
+      if(pScore>=WIN_SCORE || aScore>=WIN_SCORE){
+        if(pScore>bestStreak){ bestStreak=pScore; localStorage.setItem('ha_pong_best', String(bestStreak)); }
+        this.state='gameover';
+      }
+    },
+    draw(){
+      ctx.fillStyle='#0e1a10'; ctx.fillRect(0,0,CW,CH);
+      ctx.strokeStyle='rgba(255,255,255,0.15)'; ctx.setLineDash([6,8]);
+      ctx.beginPath(); ctx.moveTo(CW/2,0); ctx.lineTo(CW/2,CH); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle='#9be564';
+      ctx.fillRect(MARGIN, py-PAD_H/2, PAD_W, PAD_H);
+      ctx.fillRect(CW-MARGIN-PAD_W, ay-PAD_H/2, PAD_W, PAD_H);
+      ctx.beginPath(); ctx.arc(ballX,ballY,7,0,Math.PI*2); ctx.fillStyle='#fff6e8'; ctx.fill();
+      ctx.textAlign='center'; ctx.font="20px 'Press Start 2P'"; ctx.fillStyle='#eaffe0';
+      ctx.fillText(pScore+'   '+aScore, CW/2, 40);
+      ctx.font="8px 'Press Start 2P'"; ctx.fillStyle='rgba(234,255,224,0.55)';
+      ctx.fillText('YOU', CW/2-46, 58); ctx.fillText('CPU', CW/2+46, 58);
+      if(this.state==='ready') drawPrompt('HAND PONG', ['fist / 5 / space','to serve']);
+      else if(this.state==='gameover') drawPrompt(pScore>aScore?'YOU WIN':'CPU WINS', [pScore+' - '+aScore, 'fist / 5 for rematch']);
+    }
+  };
+  return game;
+}
+
+/* =========================================================================
+   GAME: WHACK-A-MOLE — hand position aims a 3x3 grid, fist = whack
+   Keypad 1-9 whacks directly (matches real phone number layout).
+   ========================================================================= */
+function makeWhackGame(){
+  const GRID=3, PAD=20, cellW=(CW-PAD*2)/GRID, cellH=(CH-140-PAD)/GRID, top=110;
+  let moles=new Array(9).fill(null); // each: {until} or null
+  let score=0, timeLeft=30, lastTick=0, spawnTimer=0, highlighted=4, particles=[];
+  let best = Number(localStorage.getItem('ha_whack_best')||0);
+
+  function fullReset(){ moles=new Array(9).fill(null); score=0; timeLeft=30; lastTick=performance.now(); spawnTimer=0; particles=[]; }
+  function cellRect(i){
+    const cx = i%GRID, cy = Math.floor(i/GRID);
+    return { x: PAD+cx*cellW, y: top+cy*cellH, w:cellW, h:cellH };
+  }
+  function whack(i, gameRef){
+    if(moles[i]!==null){
+      moles[i]=null; score++;
+      const r=cellRect(i);
+      for(let k=0;k<8;k++) particles.push({x:r.x+r.w/2,y:r.y+r.h/2,vx:(Math.random()-0.5)*4,vy:(Math.random()-0.5)*4,life:1});
+    }
+  }
+
+  const game = {
+    id:'whack', name:'Whack-a-Mole', icon:'🔨',
+    legend:{
+      gestures:['✋ move hand = aim 3x3 grid','✊ close fist fast = whack','✊ fist held = start / retry'],
+      keys:['Keypad 1-9 = whack that cell','(matches phone layout)','5 or Space = start']
+    },
+    state:'ready',
+    scoreText(){ return String(score); },
+    init(){ this.state='ready'; fullReset(); },
+    confirmGesture(){ fullReset(); this.state='playing'; },
+    onHandFrame(hd){
+      const cx = clamp(Math.floor(hd.dispNx*GRID),0,GRID-1);
+      const cy = clamp(Math.floor(hd.dispNy*GRID),0,GRID-1);
+      highlighted = cy*GRID+cx;
+      if(hd.fistJustClosed) whack(highlighted, this);
+    },
+    gestureStatusText(){ return 'cell '+(highlighted+1); },
+    onDigit(n){ if(n>=1 && n<=9) whack(n-1, this); },
+    tick(now){
+      if(this.state!=='playing') return;
+      const dt = now-lastTick; lastTick=now;
+      timeLeft -= dt/1000;
+      if(timeLeft<=0){ this.endRound(); return; }
+      spawnTimer -= dt;
+      if(spawnTimer<=0){
+        spawnTimer = 550 + Math.random()*500;
+        const empties = moles.map((m,i)=>m===null?i:-1).filter(i=>i>=0);
+        if(empties.length){
+          const i = empties[Math.floor(Math.random()*empties.length)];
+          moles[i] = now + 950;
+        }
+      }
+      for(let i=0;i<9;i++){ if(moles[i]!==null && now>moles[i]) moles[i]=null; }
+      particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.life-=0.05;});
+      particles=particles.filter(p=>p.life>0);
+    },
+    endRound(){
+      this.state='gameover';
+      if(score>best){ best=score; localStorage.setItem('ha_whack_best', String(best)); }
+    },
+    draw(){
+      ctx.fillStyle='#c3dc4e'; ctx.fillRect(0,0,CW,CH);
+      ctx.textAlign='left'; ctx.font="13px 'Press Start 2P'"; ctx.fillStyle='#2b3a0a';
+      ctx.fillText('SCORE '+score, 10, 24);
+      ctx.textAlign='right'; ctx.fillText(Math.ceil(timeLeft)+'s', CW-10, 24);
+      for(let i=0;i<9;i++){
+        const r = cellRect(i);
+        ctx.fillStyle = (i===highlighted && this.state==='playing') ? 'rgba(43,58,10,0.18)' : 'rgba(43,58,10,0.08)';
+        ctx.fillRect(r.x,r.y,r.w-8,r.h-8);
+        ctx.strokeStyle='rgba(43,58,10,0.3)'; ctx.lineWidth=2;
+        ctx.strokeRect(r.x,r.y,r.w-8,r.h-8);
+        ctx.fillStyle='rgba(43,58,10,0.35)'; ctx.font="9px 'Press Start 2P'"; ctx.textAlign='left';
+        ctx.fillText(String(i+1), r.x+6, r.y+16);
+        if(moles[i]!==null){
+          ctx.fillStyle='#2b3a0a';
+          ctx.beginPath(); ctx.ellipse(r.x+r.w/2-4, r.y+r.h/2, (r.w-8)/2-10, (r.h-8)/2-6, 0, 0, Math.PI*2); ctx.fill();
+          ctx.fillStyle='#c3dc4e';
+          ctx.beginPath(); ctx.arc(r.x+r.w/2-14,r.y+r.h/2-4,3,0,Math.PI*2); ctx.arc(r.x+r.w/2+6,r.y+r.h/2-4,3,0,Math.PI*2); ctx.fill();
+        }
+      }
+      particles.forEach(p=>{ ctx.globalAlpha=Math.max(0,p.life); ctx.fillStyle='#41560f'; ctx.fillRect(p.x-2,p.y-2,4,4); });
+      ctx.globalAlpha=1;
+      if(this.state==='ready') drawPrompt('WHACK-A-MOLE', ['fist / 5 / space','to start']);
+      else if(this.state==='gameover') drawPrompt('TIME UP', ['score '+score, 'best '+best, 'fist / 5 to retry']);
+    }
+  };
+  return game;
+}
+
+/* =========================================================================
+   GAME: ROCK PAPER SCISSORS — gesture read at "SHOOT", best of 5
+   ========================================================================= */
+function makeRpsGame(){
+  const PHASE_MS = [800,800,800,600]; // ROCK, PAPER, SCISSORS, SHOOT!, then reveal
+  const WORDS = ['ROCK','PAPER','SCISSORS','SHOOT!'];
+  let roundStart=0, phaseIdx=0, captured=false, revealUntil=0, inReveal=false;
+  let playerPick=null, aiPick=null, result=null, manualPick=null;
+  let wins=0, losses=0, draws=0, lastPattern=[false,false,false,false], lastCount=0;
+  let bestWins = Number(localStorage.getItem('ha_rps_best')||0);
+  const PICKS=['rock','paper','scissors'];
+  const ICONS={rock:'✊',paper:'✋',scissors:'✌'};
+
+  function fullReset(){ wins=0; losses=0; draws=0; startRound(); }
+  function startRound(){ roundStart=performance.now(); phaseIdx=0; captured=false; inReveal=false; playerPick=null; aiPick=null; result=null; manualPick=null; }
+  function classify(){
+    if(manualPick) return manualPick;
+    if(lastCount===0) return 'rock';
+    if(lastCount===4) return 'paper';
+    if(lastPattern[0] && lastPattern[1] && !lastPattern[2] && !lastPattern[3]) return 'scissors';
+    return null;
+  }
+  function beats(a,b){ return (a==='rock'&&b==='scissors')||(a==='paper'&&b==='rock')||(a==='scissors'&&b==='paper'); }
+  function judge(){
+    aiPick = PICKS[Math.floor(Math.random()*3)];
+    playerPick = classify();
+    if(!playerPick){ result='unclear'; return; }
+    if(playerPick===aiPick){ result='draw'; draws++; }
+    else if(beats(playerPick,aiPick)){ result='win'; wins++; }
+    else { result='lose'; losses++; }
+    if(wins>bestWins){ bestWins=wins; localStorage.setItem('ha_rps_best', String(bestWins)); }
+  }
+
+  const game = {
+    id:'rps', name:'Rock Paper Scissors', icon:'✂️',
+    legend:{
+      gestures:['✊ fist = ROCK','✋ open hand (4) = PAPER','✌ index+middle = SCISSORS','hold the shape when it says SHOOT!'],
+      keys:['1 = rock, 2 = paper, 3 = scissors','(press anytime before SHOOT!)','5 or Space = start match']
+    },
+    state:'ready',
+    scoreText(){ return wins+'-'+losses+'-'+draws; },
+    init(){ this.state='ready'; wins=0; losses=0; draws=0; },
+    confirmGesture(){ fullReset(); this.state='playing'; },
+    onHandFrame(hd){ lastPattern=hd.pattern; lastCount=hd.fingerCount; },
+    gestureStatusText(){ return lastCount+' fingers'; },
+    onDigit(n){ if(n===1) manualPick='rock'; else if(n===2) manualPick='paper'; else if(n===3) manualPick='scissors'; },
+    onKeyDown(code){
+      if(code==='Digit1'||code==='Numpad1') manualPick='rock';
+      else if(code==='Digit2'||code==='Numpad2') manualPick='paper';
+      else if(code==='Digit3'||code==='Numpad3') manualPick='scissors';
+    },
+    tick(now){
+      if(this.state!=='playing') return;
+      if(wins>=3 || losses>=3){ this.state='gameover'; return; }
+      if(!inReveal){
+        const elapsed = now-roundStart;
+        let acc=0, idx=0;
+        for(idx=0; idx<PHASE_MS.length; idx++){ acc+=PHASE_MS[idx]; if(elapsed<acc) break; }
+        phaseIdx = Math.min(idx, PHASE_MS.length-1);
+        if(phaseIdx===PHASE_MS.length-1 && !captured){ captured=true; judge(); }
+        if(elapsed >= PHASE_MS.reduce((a,b)=>a+b,0)){ inReveal=true; revealUntil=now+1400; }
+      } else {
+        if(now>revealUntil){ startRound(); }
+      }
+    },
+    draw(){
+      ctx.fillStyle='#1a1030'; ctx.fillRect(0,0,CW,CH);
+      ctx.textAlign='center';
+      ctx.font="11px 'Press Start 2P'"; ctx.fillStyle='#c7c9e4';
+      ctx.fillText('YOU '+wins+'  -  '+losses+' CPU  (draws '+draws+')', CW/2, 34);
+      if(this.state==='ready'){ drawPrompt('ROCK PAPER SCISSORS', ['fist / 5 / space','to start match']); return; }
+      if(this.state==='gameover'){
+        drawPrompt(wins>losses?'YOU WIN THE MATCH':'CPU WINS THE MATCH', [wins+' - '+losses, 'fist / 5 for rematch']);
+        return;
+      }
+      if(!inReveal){
+        ctx.font="24px 'Press Start 2P'"; ctx.fillStyle='#9be564';
+        ctx.fillText(WORDS[phaseIdx], CW/2, CH/2);
+        ctx.font="34px sans-serif"; ctx.fillText('✊✋✌', CW/2, CH/2+60);
+      } else {
+        ctx.font="46px sans-serif";
+        ctx.fillText(playerPick?ICONS[playerPick]:'❔', CW/2-70, CH/2);
+        ctx.fillText(ICONS[aiPick], CW/2+70, CH/2);
+        ctx.font="9px 'Press Start 2P'"; ctx.fillStyle='#c7c9e4';
+        ctx.fillText('YOU', CW/2-70, CH/2+42); ctx.fillText('CPU', CW/2+70, CH/2+42);
+        ctx.font="14px 'Press Start 2P'";
+        const label = result==='win'?'YOU WIN THIS ROUND':result==='lose'?'CPU WINS THIS ROUND':result==='draw'?'DRAW':"COULDN'T SEE YOUR HAND";
+        ctx.fillStyle = result==='win'?'#9be564':result==='lose'?'#ff5d73':'#f4ffe6';
+        ctx.fillText(label, CW/2, CH/2+90);
+      }
+    }
+  };
+  return game;
+}
+
+/* =========================================================================
+   GAME: BRICK BREAKER — hand left/right (X) = paddle, auto-launching ball
+   ========================================================================= */
+function makeBreakoutGame(){
+  const PAD_W=72, PAD_H=10, PAD_Y=CH-28, BALL_R=6;
+  const COLS=8, ROWS=5, BRICK_MARGIN=6, BRICK_TOP=54;
+  const BRICK_W=(CW-20)/COLS - BRICK_MARGIN, BRICK_H=16;
+  const ROW_COLORS=['#ff5d73','#ff8a5b','#ffd23f','#4fd8ae','#4fb8ff'];
+  let paddleX=CW/2-PAD_W/2, ball={x:CW/2,y:PAD_Y-BALL_R-2,vx:3.2,vy:-4}, bricks=[], score=0, lives=3, particles=[];
+  let best = Number(localStorage.getItem('ha_breakout_best')||0);
+
+  function relaunch(){ ball = { x: paddleX+PAD_W/2, y: PAD_Y-BALL_R-2, vx:(Math.random()<0.5?-1:1)*3.2, vy:-4 }; }
+  function fullReset(){
+    paddleX=CW/2-PAD_W/2; score=0; lives=3; particles=[]; bricks=[];
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      bricks.push({ x:10+c*(BRICK_W+BRICK_MARGIN), y:BRICK_TOP+r*(BRICK_H+BRICK_MARGIN), w:BRICK_W, h:BRICK_H, alive:true, color:ROW_COLORS[r%ROW_COLORS.length] });
+    }
+    relaunch();
+  }
+
+  const game = {
+    id:'breakout', name:'Brick Breaker', icon:'🧱',
+    legend:{
+      gestures:['✋ hand left/right = paddle','✊ fist held = start / retry'],
+      keys:['← / → = move paddle','Keypad 4/6 = move','5 or Space = start']
+    },
+    state:'ready',
+    scoreText(){ return String(score); },
+    init(){ this.state='ready'; fullReset(); },
+    confirmGesture(){ fullReset(); this.state='playing'; },
+    onHandFrame(hd){ paddleX = clamp(hd.dispNx*CW - PAD_W/2, 0, CW-PAD_W); },
+    gestureStatusText(){ return 'steering'; },
+    onKeyDown(code){
+      if(code==='ArrowLeft') paddleX=clamp(paddleX-24,0,CW-PAD_W);
+      else if(code==='ArrowRight') paddleX=clamp(paddleX+24,0,CW-PAD_W);
+    },
+    onDigit(n){ if(n===4) paddleX=clamp(paddleX-24,0,CW-PAD_W); else if(n===6) paddleX=clamp(paddleX+24,0,CW-PAD_W); },
+    tick(now){
+      if(this.state!=='playing') return;
+      ball.x+=ball.vx; ball.y+=ball.vy;
+      if(ball.x<BALL_R||ball.x>CW-BALL_R) ball.vx*=-1;
+      if(ball.y<BALL_R) ball.vy*=-1;
+      if(ball.y>CH){ lives--; if(lives<=0){ this.endRound(false); return; } relaunch(); return; }
+      if(ball.y+BALL_R>PAD_Y && ball.y+BALL_R<PAD_Y+PAD_H+8 && ball.x>paddleX && ball.x<paddleX+PAD_W && ball.vy>0){
+        ball.vy=-Math.abs(ball.vy);
+        const hit=(ball.x-(paddleX+PAD_W/2))/(PAD_W/2);
+        ball.vx = hit*4.5;
+      }
+      for(const b of bricks){
+        if(!b.alive) continue;
+        if(ball.x+BALL_R>b.x && ball.x-BALL_R<b.x+b.w && ball.y+BALL_R>b.y && ball.y-BALL_R<b.y+b.h){
+          b.alive=false; score++; ball.vy*=-1;
+          for(let i=0;i<6;i++) particles.push({x:b.x+b.w/2,y:b.y+b.h/2,vx:(Math.random()-0.5)*4,vy:(Math.random()-0.5)*4,life:1,c:b.color});
+          break;
+        }
+      }
+      if(bricks.every(b=>!b.alive)){ this.endRound(true); return; }
+      particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.life-=0.04;});
+      particles=particles.filter(p=>p.life>0);
+    },
+    endRound(won){
+      this.state='gameover'; this.won=won;
+      if(score>best){ best=score; localStorage.setItem('ha_breakout_best', String(best)); }
+    },
+    draw(){
+      ctx.fillStyle='#101820'; ctx.fillRect(0,0,CW,CH);
+      bricks.forEach(b=>{ if(!b.alive) return; ctx.fillStyle=b.color; ctx.fillRect(b.x,b.y,b.w,b.h); });
+      ctx.fillStyle='#9be564'; ctx.fillRect(paddleX,PAD_Y,PAD_W,PAD_H);
+      ctx.beginPath(); ctx.arc(ball.x,ball.y,BALL_R,0,Math.PI*2); ctx.fillStyle='#fff6e8'; ctx.fill();
+      particles.forEach(p=>{ ctx.globalAlpha=Math.max(0,p.life); ctx.fillStyle=p.c; ctx.fillRect(p.x-2,p.y-2,4,4); });
+      ctx.globalAlpha=1;
+      ctx.textAlign='left'; ctx.font="13px 'Press Start 2P'"; ctx.fillStyle='#eaffe0';
+      ctx.fillText('SCORE '+score, 10, 24);
+      ctx.textAlign='right'; ctx.fillText('♥'.repeat(Math.max(0,lives)), CW-10, 24);
+      if(this.state==='ready') drawPrompt('BRICK BREAKER', ['fist / 5 / space','to start']);
+      else if(this.state==='gameover') drawPrompt(this.won?'ALL CLEARED!':'GAME OVER', ['score '+score,'best '+best,'fist / 5 to retry']);
+    }
+  };
+  return game;
+}
+
+/* =========================================================================
+   GAME: SPACE INVADERS — hand X = ship, quick fist / Space = fire
+   ========================================================================= */
+function makeInvadersGame(){
+  const SHIP_W=30, SHIP_H=14, SHIP_Y=CH-30;
+  const ROWS=4, COLS=8, AW=26, AH=16, GAP=10, GRID_TOP=60, GRID_LEFT=20;
+  let shipX=CW/2-SHIP_W/2, aliens=[], bullets=[], enemyBullets=[], groupVX=0.6;
+  let score=0, lives=3, lastShot=0, lastEnemyShot=0, particles=[];
+  let best = Number(localStorage.getItem('ha_invaders_best')||0);
+
+  function fullReset(){
+    shipX=CW/2-SHIP_W/2; score=0; lives=3; bullets=[]; enemyBullets=[]; groupVX=0.6; particles=[];
+    aliens=[];
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) aliens.push({x:GRID_LEFT+c*(AW+GAP), y:GRID_TOP+r*(AH+GAP), alive:true});
+  }
+  function fire(now){ if(now-lastShot<260) return; lastShot=now; bullets.push({x:shipX+SHIP_W/2, y:SHIP_Y}); }
+
+  const game = {
+    id:'invaders', name:'Space Invaders', icon:'🚀',
+    legend:{
+      gestures:['✋ hand left/right = ship','✊ quick fist = fire','✊ fist held = start / retry'],
+      keys:['← / → = move, Space = fire','Keypad 4/6 move, 2 = fire','5 to start']
+    },
+    state:'ready',
+    scoreText(){ return String(score); },
+    init(){ this.state='ready'; fullReset(); },
+    confirmGesture(){ fullReset(); this.state='playing'; },
+    onHandFrame(hd){
+      shipX = clamp(hd.dispNx*CW - SHIP_W/2, 0, CW-SHIP_W);
+      if(hd.fistJustClosed) fire(hd.now);
+    },
+    gestureStatusText(){ return 'piloting'; },
+    onKeyDown(code){
+      if(code==='ArrowLeft') shipX=clamp(shipX-18,0,CW-SHIP_W);
+      else if(code==='ArrowRight') shipX=clamp(shipX+18,0,CW-SHIP_W);
+      else if(code==='Space') fire(performance.now());
+    },
+    onDigit(n){ if(n===4) shipX=clamp(shipX-18,0,CW-SHIP_W); else if(n===6) shipX=clamp(shipX+18,0,CW-SHIP_W); else if(n===2) fire(performance.now()); },
+    tick(now){
+      if(this.state!=='playing') return;
+      const alive = aliens.filter(a=>a.alive);
+      if(alive.length===0){ this.endRound(true); return; }
+      const speed = 0.5 + (1-(alive.length/(ROWS*COLS)))*2.2;
+      let hitEdge=false;
+      alive.forEach(a=>{ a.x += groupVX*speed; if(a.x<4||a.x+AW>CW-4) hitEdge=true; });
+      if(hitEdge){ groupVX*=-1; alive.forEach(a=> a.y+=12); }
+      if(alive.some(a=> a.y+AH >= SHIP_Y)){ this.endRound(false); return; }
+      if(now-lastEnemyShot>900 && alive.length){
+        lastEnemyShot=now;
+        const shooter = alive[Math.floor(Math.random()*alive.length)];
+        enemyBullets.push({x:shooter.x+AW/2,y:shooter.y+AH});
+      }
+      bullets.forEach(b=> b.y-=7);
+      enemyBullets.forEach(b=> b.y+=4.4);
+      bullets.forEach(b=>{
+        aliens.forEach(a=>{
+          if(a.alive && b.x>a.x && b.x<a.x+AW && b.y>a.y && b.y<a.y+AH){
+            a.alive=false; b.y=-999; score+=10;
+            for(let i=0;i<6;i++) particles.push({x:a.x+AW/2,y:a.y+AH/2,vx:(Math.random()-0.5)*4,vy:(Math.random()-0.5)*4,life:1});
+          }
+        });
+      });
+      enemyBullets.forEach(b=>{
+        if(b.x>shipX && b.x<shipX+SHIP_W && b.y>SHIP_Y && b.y<SHIP_Y+SHIP_H){
+          b.y=CH+999; lives--;
+          if(lives<=0) this.endRound(false);
+        }
+      });
+      bullets = bullets.filter(b=> b.y>-10);
+      enemyBullets = enemyBullets.filter(b=> b.y<CH+10);
+      particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.life-=0.05;});
+      particles=particles.filter(p=>p.life>0);
+    },
+    endRound(won){
+      this.state='gameover'; this.won=won;
+      if(score>best){ best=score; localStorage.setItem('ha_invaders_best', String(best)); }
+    },
+    draw(){
+      ctx.fillStyle='#05070f'; ctx.fillRect(0,0,CW,CH);
+      ctx.fillStyle='#9be564';
+      aliens.forEach(a=>{ if(!a.alive) return; ctx.fillRect(a.x,a.y,AW,AH*0.6); ctx.fillRect(a.x+4,a.y+AH*0.6,AW-8,AH*0.4); });
+      ctx.fillStyle='#fff6e8'; bullets.forEach(b=> ctx.fillRect(b.x-2,b.y-8,3,8));
+      ctx.fillStyle='#ff5d73'; enemyBullets.forEach(b=> ctx.fillRect(b.x-2,b.y,3,8));
+      ctx.fillStyle='#4fd8ae'; ctx.fillRect(shipX,SHIP_Y,SHIP_W,SHIP_H); ctx.fillRect(shipX+SHIP_W/2-3,SHIP_Y-6,6,8);
+      particles.forEach(p=>{ ctx.globalAlpha=Math.max(0,p.life); ctx.fillStyle='#ffd23f'; ctx.fillRect(p.x-2,p.y-2,4,4); });
+      ctx.globalAlpha=1;
+      ctx.textAlign='left'; ctx.font="13px 'Press Start 2P'"; ctx.fillStyle='#eaffe0';
+      ctx.fillText('SCORE '+score, 10, 24);
+      ctx.textAlign='right'; ctx.fillText('♥'.repeat(Math.max(0,lives)), CW-10, 24);
+      if(this.state==='ready') drawPrompt('SPACE INVADERS', ['fist / 5 / space','to start']);
+      else if(this.state==='gameover') drawPrompt(this.won?'INVASION REPELLED':'GAME OVER', ['score '+score,'best '+best,'fist / 5 to retry']);
+    }
+  };
+  return game;
+}
+
+/* =========================================================================
+   GAME: SIMON SAYS — watch an arrow sequence, repeat it with finger counts
+   ========================================================================= */
+function makeSimonGame(){
+  const ICONS = {1:'⬆',2:'➡',3:'⬇',4:'⬅'};
+  const KEY_MAP = {ArrowUp:1,ArrowRight:2,ArrowDown:3,ArrowLeft:4};
+  const SHOW_MS=650, GAP_MS=220;
+  let sequence=[], phase='showing', showStart=0, showIdx=0, inputIdx=0, armed=false, waitDeadline=0, score=0;
+  let best = Number(localStorage.getItem('ha_simon_best')||0);
+
+  function fullReset(){ sequence=[Math.ceil(Math.random()*4)]; phase='showing'; showStart=performance.now(); showIdx=0; inputIdx=0; armed=false; score=0; }
+  function addStep(){ sequence.push(Math.ceil(Math.random()*4)); }
+
+  const game = {
+    id:'simon', name:'Simon Says', icon:'🧠',
+    legend:{
+      gestures:['watch the arrow sequence','repeat with 1/2/3/4 fingers, in order','return to fist (0) between each','✊ fist held = start / retry'],
+      keys:['Arrow keys or keypad 1-4 = input','5 or Space = start']
+    },
+    state:'ready',
+    scoreText(){ return String(score); },
+    init(){ this.state='ready'; fullReset(); },
+    confirmGesture(){ fullReset(); this.state='playing'; },
+    onHandFrame(hd){
+      if(phase!=='waiting') return;
+      if(hd.fingerCount===0){ armed=true; return; }
+      if(armed && hd.fingerCount>=1 && hd.fingerCount<=4){ armed=false; this._registerInput(hd.fingerCount); }
+    },
+    gestureStatusText(){ return phase==='showing' ? 'watch...' : ('your turn '+inputIdx+'/'+sequence.length); },
+    _registerInput(n){
+      if(n===sequence[inputIdx]){
+        inputIdx++;
+        if(inputIdx===sequence.length){
+          score = sequence.length; addStep();
+          phase='showing'; showStart=performance.now(); showIdx=0; inputIdx=0;
+        } else {
+          waitDeadline = performance.now()+10000;
+        }
+      } else { this.endRound(); }
+    },
+    onKeyDown(code){ if(phase==='waiting' && KEY_MAP[code]) this._registerInput(KEY_MAP[code]); },
+    onDigit(n){ if(phase==='waiting' && n>=1 && n<=4) this._registerInput(n); },
+    tick(now){
+      if(this.state!=='playing') return;
+      if(phase==='showing'){
+        const perStep = SHOW_MS+GAP_MS;
+        showIdx = Math.floor((now-showStart)/perStep);
+        if(showIdx>=sequence.length){ phase='waiting'; inputIdx=0; armed=false; waitDeadline=now+10000; }
+      } else if(phase==='waiting'){
+        if(now>waitDeadline) this.endRound();
+      }
+    },
+    endRound(){
+      this.state='gameover';
+      if(score>best){ best=score; localStorage.setItem('ha_simon_best', String(best)); }
+    },
+    draw(){
+      ctx.fillStyle='#1a1030'; ctx.fillRect(0,0,CW,CH);
+      ctx.textAlign='left'; ctx.font="13px 'Press Start 2P'"; ctx.fillStyle='#eaffe0';
+      ctx.fillText('ROUND '+sequence.length, 10, 24);
+      if(this.state==='ready'){ drawPrompt('SIMON SAYS', ['fist / 5 / space','to start']); return; }
+      if(this.state==='gameover'){ drawPrompt('SEQUENCE BROKEN', ['rounds cleared '+score,'best '+best,'fist / 5 to retry']); return; }
+      ctx.textAlign='center';
+      if(phase==='showing'){
+        ctx.font="12px 'Press Start 2P'"; ctx.fillStyle='#c7c9e4'; ctx.fillText('WATCH', CW/2, CH/2-60);
+        const cur = sequence[showIdx];
+        if(cur){ ctx.font="64px sans-serif"; ctx.fillStyle='#9be564'; ctx.fillText(ICONS[cur], CW/2, CH/2+30); }
+      } else {
+        ctx.font="12px 'Press Start 2P'"; ctx.fillStyle='#c7c9e4';
+        ctx.fillText('YOUR TURN  '+inputIdx+'/'+sequence.length, CW/2, CH/2-60);
+        ctx.font="44px sans-serif"; ctx.fillStyle='#f4ffe6';
+        ctx.fillText('☝ ✌ 🤟 🖖', CW/2, CH/2+20);
+        ctx.font="8.5px 'Press Start 2P'"; ctx.fillStyle='#c7c9e4';
+        ctx.fillText('1=up 2=right 3=down 4=left', CW/2, CH/2+52);
+      }
+    }
+  };
+  return game;
+}
+
+/* =========================================================================
+   GAME: LANE DODGE — hand X picks a lane, survive the falling obstacles
+   ========================================================================= */
+function makeDodgeGame(){
+  const LANES=3, laneW=CW/LANES, playerY=CH-70, playerR=14;
+  let laneTarget=1, playerX=CW/2, obstacles=[], score=0, spawnTimer=0, elapsed=0, speed=3.2;
+  let best = Number(localStorage.getItem('ha_dodge_best')||0);
+
+  function laneCenter(i){ return i*laneW+laneW/2; }
+  function fullReset(){ laneTarget=1; playerX=CW/2; obstacles=[]; score=0; spawnTimer=0; elapsed=0; speed=3.2; }
+
+  const game = {
+    id:'dodge', name:'Lane Dodge', icon:'🏃',
+    legend:{
+      gestures:['✋ hand left/mid/right = pick lane','✊ fist held = start / retry'],
+      keys:['← / → = change lane','Keypad 4/6 = change lane','5 or Space = start']
+    },
+    state:'ready',
+    scoreText(){ return String(score); },
+    init(){ this.state='ready'; fullReset(); },
+    confirmGesture(){ fullReset(); this.state='playing'; },
+    onHandFrame(hd){ laneTarget = clamp(Math.floor(hd.dispNx*LANES),0,LANES-1); },
+    gestureStatusText(){ return 'lane '+(laneTarget+1); },
+    onKeyDown(code){ if(code==='ArrowLeft') laneTarget=clamp(laneTarget-1,0,LANES-1); else if(code==='ArrowRight') laneTarget=clamp(laneTarget+1,0,LANES-1); },
+    onDigit(n){ if(n===4) laneTarget=clamp(laneTarget-1,0,LANES-1); else if(n===6) laneTarget=clamp(laneTarget+1,0,LANES-1); },
+    tick(now){
+      if(this.state!=='playing') return;
+      elapsed++;
+      playerX = lerp(playerX, laneCenter(laneTarget), 0.25);
+      speed = 3.2 + Math.min(4, elapsed/600);
+      spawnTimer--;
+      if(spawnTimer<=0){
+        spawnTimer = Math.max(28, 55-Math.floor(elapsed/300));
+        const lane = Math.floor(Math.random()*LANES);
+        obstacles.push({x:laneCenter(lane), y:-20, r:16, passed:false});
+      }
+      obstacles.forEach(o=> o.y+=speed);
+      obstacles.forEach(o=>{ if(!o.passed && o.y>playerY){ o.passed=true; score++; } });
+      obstacles = obstacles.filter(o=> o.y < CH+30);
+      for(const o of obstacles){
+        if(dist(o.x,o.y,playerX,playerY) < o.r+playerR-6){ this.endRound(); return; }
+      }
+    },
+    endRound(){
+      this.state='gameover';
+      if(score>best){ best=score; localStorage.setItem('ha_dodge_best', String(best)); }
+    },
+    draw(){
+      ctx.fillStyle='#0e1522'; ctx.fillRect(0,0,CW,CH);
+      ctx.strokeStyle='rgba(255,255,255,0.08)';
+      for(let i=1;i<LANES;i++){ ctx.beginPath(); ctx.moveTo(i*laneW,0); ctx.lineTo(i*laneW,CH); ctx.stroke(); }
+      ctx.fillStyle='#ff8a5b';
+      obstacles.forEach(o=>{ ctx.beginPath(); ctx.arc(o.x,o.y,o.r,0,Math.PI*2); ctx.fill(); });
+      ctx.fillStyle='#9be564'; ctx.beginPath(); ctx.arc(playerX,playerY,playerR,0,Math.PI*2); ctx.fill();
+      ctx.textAlign='left'; ctx.font="13px 'Press Start 2P'"; ctx.fillStyle='#eaffe0';
+      ctx.fillText('SCORE '+score, 10, 24);
+      if(this.state==='ready') drawPrompt('LANE DODGE', ['fist / 5 / space','to start']);
+      else if(this.state==='gameover') drawPrompt('CRASHED', ['score '+score,'best '+best,'fist / 5 to retry']);
+    }
+  };
+  return game;
+}
+
+/* =========================================================================
+   GAME: AIR HOCKEY — 2D hand position = mallet, first to 5
+   ========================================================================= */
+function makeHockeyGame(){
+  const MALLET_R=18, PUCK_R=10, GOAL_W=110, WIN=5;
+  let px=CW/2, py=CH*0.78, ax=CW/2, ay=CH*0.22, puck={x:CW/2,y:CH/2,vx:3,vy:-3};
+  let pScore=0, aScore=0, handTarget=null;
+  let bestStreak = Number(localStorage.getItem('ha_hockey_best')||0);
+
+  function serve(dir){ puck={x:CW/2,y:CH/2,vx:(Math.random()-0.5)*3, vy:3.4*(dir||1)}; }
+  function fullReset(){ px=CW/2; py=CH*0.78; ax=CW/2; ay=CH*0.22; pScore=0; aScore=0; handTarget=null; serve(); }
+
+  const game = {
+    id:'hockey', name:'Air Hockey', icon:'🏒',
+    legend:{
+      gestures:['✋ move hand (2D) = mallet in your half','✊ fist held = start / next match'],
+      keys:['Arrow keys = nudge mallet','5 or Space = start']
+    },
+    state:'ready',
+    scoreText(){ return pScore+' - '+aScore; },
+    init(){ this.state='ready'; fullReset(); },
+    confirmGesture(){ fullReset(); this.state='playing'; },
+    onHandFrame(hd){
+      handTarget = { x: clamp(hd.dispNx*CW, MALLET_R, CW-MALLET_R), y: clamp(CH*0.55+hd.dispNy*CH*0.42, CH*0.55, CH-MALLET_R) };
+    },
+    gestureStatusText(){ return 'steering'; },
+    onKeyDown(code){
+      if(code==='ArrowLeft') px=clamp(px-14,MALLET_R,CW-MALLET_R);
+      else if(code==='ArrowRight') px=clamp(px+14,MALLET_R,CW-MALLET_R);
+      else if(code==='ArrowUp') py=clamp(py-14,CH*0.55,CH-MALLET_R);
+      else if(code==='ArrowDown') py=clamp(py+14,CH*0.55,CH-MALLET_R);
+    },
+    tick(now){
+      if(this.state!=='playing') return;
+      if(handTarget){ px=lerp(px,handTarget.x,0.35); py=lerp(py,handTarget.y,0.35); }
+      py = clamp(py, CH*0.55, CH-MALLET_R);
+      px = clamp(px, MALLET_R, CW-MALLET_R);
+      ax = clamp(lerp(ax, puck.x, 0.05), MALLET_R, CW-MALLET_R);
+      ay = clamp(lerp(ay, Math.min(puck.y, CH*0.4), 0.05), MALLET_R, CH*0.45);
+      puck.x+=puck.vx; puck.y+=puck.vy;
+      if(puck.x<PUCK_R||puck.x>CW-PUCK_R) puck.vx*=-1;
+      const inGoalX = puck.x>CW/2-GOAL_W/2 && puck.x<CW/2+GOAL_W/2;
+      if(puck.y<PUCK_R && !inGoalX) puck.vy*=-1;
+      if(puck.y>CH-PUCK_R && !inGoalX) puck.vy*=-1;
+      if(puck.y<0){ pScore++; serve(1); }
+      if(puck.y>CH){ aScore++; serve(-1); }
+      [[px,py],[ax,ay]].forEach(([mx,my])=>{
+        if(dist(mx,my,puck.x,puck.y) < MALLET_R+PUCK_R){
+          const angle = Math.atan2(puck.y-my, puck.x-mx);
+          const spd = Math.hypot(puck.vx,puck.vy)*1.05+0.6;
+          puck.vx = Math.cos(angle)*spd; puck.vy = Math.sin(angle)*spd;
+        }
+      });
+      if(pScore>=WIN || aScore>=WIN){
+        if(pScore>bestStreak){ bestStreak=pScore; localStorage.setItem('ha_hockey_best', String(bestStreak)); }
+        this.state='gameover';
+      }
+    },
+    draw(){
+      ctx.fillStyle='#0c1830'; ctx.fillRect(0,0,CW,CH);
+      ctx.strokeStyle='rgba(255,255,255,0.15)';
+      ctx.beginPath(); ctx.moveTo(0,CH/2); ctx.lineTo(CW,CH/2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(CW/2,CH/2,40,0,Math.PI*2); ctx.stroke();
+      ctx.strokeStyle='#ff5d73'; ctx.lineWidth=3;
+      ctx.strokeRect(CW/2-GOAL_W/2,0,GOAL_W,4);
+      ctx.strokeRect(CW/2-GOAL_W/2,CH-4,GOAL_W,4);
+      ctx.lineWidth=1;
+      ctx.fillStyle='#4fd8ae'; ctx.beginPath(); ctx.arc(px,py,MALLET_R,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#ff8a5b'; ctx.beginPath(); ctx.arc(ax,ay,MALLET_R,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#fff6e8'; ctx.beginPath(); ctx.arc(puck.x,puck.y,PUCK_R,0,Math.PI*2); ctx.fill();
+      ctx.textAlign='center'; ctx.font="18px 'Press Start 2P'"; ctx.fillStyle='#eaffe0';
+      ctx.fillText(aScore+'   '+pScore, CW/2, 30);
+      if(this.state==='ready') drawPrompt('AIR HOCKEY', ['fist / 5 / space','to serve']);
+      else if(this.state==='gameover') drawPrompt(pScore>aScore?'YOU WIN':'CPU WINS', [pScore+' - '+aScore,'fist / 5 for rematch']);
+    }
+  };
+  return game;
+}
+
+/* =========================================================================
+   GAME MANAGER
+   ========================================================================= */
+
+/* =========================
+   v2 UPGRADE LAYER
+   - WebAudio SFX + mute
+   - per-game high scores (localStorage)
+   - pause/resume overlay
+   - keyboard shortcuts + menu click
+   - toast + HUD updates
+   - safer camera start
+   ========================= */
+const STORE_KEY = 'nokiaHandArcade.v2';
+const store = (function(){ try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch(e){ return {}; } })();
+if(!store.high) store.high = {};
+if(!store.settings) store.settings = { sound:true };
+if(!store.stats) store.stats = { plays:0, totalScore:0 };
+function saveStore(){ try{ localStorage.setItem(STORE_KEY, JSON.stringify(store)); }catch(e){} }
+function getHigh(id){ return store.high[id] || 0; }
+function commitHigh(id, score){ if(typeof score!=='number' || !isFinite(score)) return false; if(score > getHigh(id)){ store.high[id]=score; saveStore(); return true; } return false; }
+
+let muted = !(store.settings.sound !== false);
+let audioCtx = null;
+function ensureAudio(){ if(muted) return; if(!audioCtx){ const AC = window.AudioContext||window.webkitAudioContext; if(AC) audioCtx = new AC(); } if(audioCtx && audioCtx.state==='suspended') audioCtx.resume().catch(()=>{}); }
+function beep(freq=440,dur=0.07,type='square',vol=0.03,slide=0){
+  if(muted) return; ensureAudio(); if(!audioCtx) return;
+  try {
+    const o=audioCtx.createOscillator(); const g=audioCtx.createGain();
+    o.type=type; o.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(40,freq+slide), audioCtx.currentTime+dur);
+    g.gain.setValueAtTime(0.0001,audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(vol,audioCtx.currentTime+0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001,audioCtx.currentTime+dur);
+    o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime+dur+0.02);
+  } catch(e){}
+}
+const SFX = {
+  select(){ beep(660,0.05,'square',0.03,120); },
+  confirm(){ beep(440,0.06,'square',0.03,80); setTimeout(()=>beep(700,0.08,'square',0.03,120),60); },
+  back(){ beep(220,0.07,'square',0.03,-40); },
+  score(){ beep(880,0.06,'square',0.03,180); },
+  hit(){ beep(120,0.14,'sawtooth',0.04,-60); },
+  over(){ beep(180,0.12,'sawtooth',0.05,-80); setTimeout(()=>beep(120,0.16,'sawtooth',0.04,-40),90); },
+  pause(){ beep(330,0.05,'triangle',0.03,0); },
+  start(){ beep(440,0.05,'square',0.03,100); setTimeout(()=>beep(660,0.07,'square',0.03,100),70); }
+};
+
+function showToast(msg, ms=1400){
+  const t = document.getElementById('toast'); if(!t) return;
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(showToast._t); showToast._t = setTimeout(()=>t.classList.remove('show'), ms);
+}
+
+let paused = false;
+let gameOverSeen = false;
+let lastObservedScore = null;
+
+function currentGameMeta(){ return (activeGameId != null && GAMES[activeGameId]) ? GAMES[activeGameId] : null; }
+function currentGameId(){ const g=currentGameMeta(); return g ? g.id : null; }
+
+function syncSoundBtn(){ const b=document.getElementById('btnSound'); if(b) b.textContent = muted ? 'SND:OFF' : 'SND:ON'; }
+function toggleSound(){ muted = !muted; store.settings.sound = !muted; saveStore(); syncSoundBtn(); if(!muted){ ensureAudio(); beep(660,0.05,'square',0.03); } showToast(muted?'Sound off':'Sound on'); }
+
+function setPaused(v){
+  if(activeGameId === null) return;
+  paused = (typeof v === 'boolean') ? v : !paused;
+  const o = document.getElementById('pauseOverlay'); if(o) o.classList.toggle('show', paused);
+  const b = document.getElementById('btnPause'); if(b) b.textContent = paused ? 'RESUME' : 'PAUSE';
+  SFX.pause();
+  showToast(paused ? 'Paused' : 'Resumed');
+}
+
+function updateHud(){
+  const hudHigh = document.getElementById('hudHigh');
+  const hudHint = document.getElementById('hudHint');
+  if(activeGameId === null){
+    if(hudHigh) hudHigh.textContent = 'GAMES: ' + GAMES.length;
+    if(hudHint) hudHint.textContent = 'Menu: Up/Down or hand, fist hold to select. 1-9/0 quick pick.';
+  } else {
+    const g = GAMES[activeGameId];
+    const hi = getHigh(g.id);
+    if(hudHigh) hudHigh.textContent = 'HI: ' + hi;
+    if(hudHint) hudHint.textContent = (g.legend && g.legend.gestures ? ('Gestures: ' + g.legend.gestures[0]) : 'Play!');
+  }
+}
+
+function observeScore(){
+  if(activeGameId === null) return;
+  const g = GAMES[activeGameId];
+  if(!g) return;
+  const s = (typeof g.scoreText === 'function') ? Number(String(g.scoreText()).replace(/[^0-9.-]/g,'')) : NaN;
+  const over = (g.state === 'gameover' || g.state === 'dead' || g.state === 'over') || (typeof g.isOver === 'function' && g.isOver());
+  if(Number.isFinite(s)){
+    if(lastObservedScore !== null && s > lastObservedScore) SFX.score();
+    lastObservedScore = s;
+    const hudHigh = document.getElementById('hudHigh');
+    if(hudHigh) hudHigh.textContent = 'HI: ' + Math.max(getHigh(g.id), s) + '  SCORE: ' + s;
+  }
+  if(over && !gameOverSeen){
+    gameOverSeen = true;
+    SFX.over();
+    if(Number.isFinite(s)){
+      const isNew = commitHigh(g.id, s);
+      store.stats.totalScore = (store.stats.totalScore||0) + Math.max(0,s);
+      saveStore();
+      showToast(isNew ? ('NEW HIGH SCORE: ' + s + '!') : ('Score: ' + s + ' (HI ' + getHigh(g.id) + ')'), 2000);
+    } else {
+      showToast('Game over - R to restart', 1600);
+    }
+  }
+  if(!over) gameOverSeen = false;
+}
+
+function restartCurrentGame(){
+  if(activeGameId === null) return;
+  const idx = activeGameId;
+  enterGame(idx);
+  showToast('Restarted');
+}
+const GAMES = [
+  makeSnakeGame(), makeFlappyGame(), makeFruitGame(), makePongGame(), makeWhackGame(), makeRpsGame(),
+  makeBreakoutGame(), makeInvadersGame(), makeSimonGame(), makeDodgeGame(), makeHockeyGame()
+];
+let activeGameId = null; // null = menu
+let menuIndex = 0;
+
+const MENU_LEGEND = {
+  gestures:['✋ move hand up/down = highlight game','✊ fist held ~0.4s = select'],
+  keys:['↑ / ↓ = move highlight','1–9 = games 1-9, 0 = game 10','Enter / Space / 5 = select (needed for game 11)']
+};
+
+function updateLegend(){
+  if(activeGameId===null){
+    legendTitle.textContent = 'HOW TO PLAY — MENU';
+    legendGestures.innerHTML = MENU_LEGEND.gestures.map(g=>`<li>${g}</li>`).join('');
+    legendKeys.innerHTML = MENU_LEGEND.keys.map(k=>`<li>${k}</li>`).join('');
+    hdrIcon.textContent = '🎮'; hdrName.textContent = 'MENU';
+    phoneGameLabel.textContent = 'MENU'; phoneScore.textContent = '-';
+  } else {
+    const g = GAMES[activeGameId];
+    legendTitle.textContent = 'HOW TO PLAY — ' + g.name.toUpperCase();
+    legendGestures.innerHTML = g.legend.gestures.map(x=>`<li>${x}</li>`).join('');
+    legendKeys.innerHTML = g.legend.keys.map(x=>`<li>${x}</li>`).join('');
+    hdrIcon.textContent = g.icon; hdrName.textContent = g.name.toUpperCase();
+    phoneGameLabel.textContent = g.name.toUpperCase();
+  }
+}
+function enterGame(idx){
+  activeGameId = idx;
+  GAMES[idx].init();
+  paused = false; gameOverSeen = false; lastObservedScore = null;
+  const o=document.getElementById('pauseOverlay'); if(o) o.classList.remove('show');
+  const b=document.getElementById('btnPause'); if(b) b.textContent='PAUSE';
+  store.stats.plays = (store.stats.plays||0) + 1; saveStore();
+  updateLegend();
+  updateHud();
+  ensureAudio();
+  SFX.start();
+  showToast('Go! ' + GAMES[idx].name, 900);
+}
+function backToMenu(){
+  activeGameId = null;
+  paused = false; gameOverSeen = false; lastObservedScore = null;
+  const o=document.getElementById('pauseOverlay'); if(o) o.classList.remove('show');
+  const b=document.getElementById('btnPause'); if(b) b.textContent='PAUSE';
+  updateLegend();
+  updateHud();
+  SFX.back();
+  showToast('Menu');
+}
+function handleDigit(n){
+  ensureAudio();
+  if(activeGameId===null){
+    if(n>=1 && n<=9){ enterGame(n-1); }
+    else if(n===0 && GAMES.length>=10){ enterGame(9); }
+  } else {
+    const g = GAMES[activeGameId];
+    if(g.state!=='playing'){
+      if(n===5) { g.confirmGesture(); SFX.confirm(); }
+    } else if(g.onDigit){
+      g.onDigit(n);
+    }
+  }
+}
+
+/* =========================================================================
+   MAIN LOOP
+   ========================================================================= */
+function drawMenu(){
+  ctx.fillStyle='#c3dc4e'; ctx.fillRect(0,0,CW,CH);
+  ctx.textAlign='center'; ctx.font="14px 'Press Start 2P'"; ctx.fillStyle='#2b3a0a';
+  ctx.fillText('SELECT GAME', CW/2, 32);
+
+  const rowH=38, top=48, footerH=34;
+  const listH = CH - top - footerH;
+  const visibleRows = Math.max(1, Math.floor(listH/rowH));
+  const scrollOffset = clamp(menuIndex - Math.floor(visibleRows/2), 0, Math.max(0, GAMES.length-visibleRows));
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, top, CW, visibleRows*rowH); ctx.clip();
+  for(let row=0; row<visibleRows+1; row++){
+    const i = scrollOffset+row;
+    if(i>=GAMES.length) break;
+    const g = GAMES[i];
+    const y = top + row*rowH;
+    const active = i===menuIndex;
+    ctx.fillStyle = active ? '#2b3a0a' : 'rgba(43,58,10,0.08)';
+    ctx.fillRect(14, y+2, CW-28, rowH-8);
+    ctx.textAlign='left';
+    ctx.font="16px sans-serif";
+    ctx.fillStyle = active ? '#c3dc4e' : '#2b3a0a';
+    ctx.fillText(g.icon, 24, y+rowH/2+6);
+    ctx.font="9px 'Press Start 2P'";
+    ctx.fillText((i+1)+'. '+g.name.toUpperCase(), 52, y+rowH/2+4);
+  }
+  ctx.restore();
+
+  if(scrollOffset>0){ ctx.fillStyle='#2b3a0a'; ctx.textAlign='center'; ctx.font="10px sans-serif"; ctx.fillText('▲', CW/2, top-4); }
+  if(scrollOffset+visibleRows<GAMES.length){ ctx.fillStyle='#2b3a0a'; ctx.textAlign='center'; ctx.font="10px sans-serif"; ctx.fillText('▼', CW/2, top+visibleRows*rowH+12); }
+
+  ctx.textAlign='center'; ctx.font="7px 'Press Start 2P'"; ctx.fillStyle='rgba(43,58,10,0.65)';
+  ctx.fillText('hand up/down to browse · fist to pick', CW/2, CH-16);
+  ctx.fillText('keys 1-9,0 = games 1-10 · ↑↓+Enter for #11', CW/2, CH-6);
+}
+function mainLoop(now){
+  try{
+    if(activeGameId===null){ drawMenu(); }
+    else {
+      const g = GAMES[activeGameId];
+      if(!paused){ g.tick && g.tick(now); }
+      g.draw();
+      if(paused){
+        ctx.save();
+        ctx.fillStyle='rgba(15,24,6,0.35)'; ctx.fillRect(0,0,CW,CH);
+        ctx.fillStyle='#9bbc0f'; ctx.font='20px "Press Start 2P", monospace';
+        ctx.textAlign='center'; ctx.textBaseline='middle';
+        ctx.fillText('PAUSED', CW/2, CH/2);
+        ctx.restore();
+      }
+      phoneScore.textContent = g.scoreText ? g.scoreText() : '-';
+      observeScore();
+    }
+  } catch(err){ console.error('game loop error:', err); }
+  requestAnimationFrame(mainLoop);
+}
+requestAnimationFrame(mainLoop);
+
+/* =========================================================================
+   HAND TRACKING PIPELINE (shared across all games + menu)
+   ========================================================================= */
+let hands, camera;
+let gestureHeldSince=null, gestureConsumed=false, prevIsFist=false, noHandSince=null;
+const HOLD_MS=420;
+
+function initHands(){
+  hands = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+  hands.setOptions({ maxNumHands:1, modelComplexity:1, minDetectionConfidence:0.5, minTrackingConfidence:0.4 });
+  hands.onResults(onHandResults);
+}
+
+function handleHoldConfirm(hd){
+  if(hd.isFist){
+    if(gestureHeldSince===null) gestureHeldSince=hd.now;
+    const heldFor = hd.now-gestureHeldSince;
+    if(!gestureConsumed){
+      if(heldFor>=HOLD_MS){
+        gestureConsumed=true;
+        if(activeGameId===null) enterGame(menuIndex);
+        else GAMES[activeGameId].confirmGesture();
+      } else {
+        camCtx.beginPath();
+        camCtx.arc(hd.px, hd.py, 7+(heldFor/HOLD_MS)*16, 0, Math.PI*2);
+        camCtx.strokeStyle='rgba(155,229,100,0.9)'; camCtx.lineWidth=3; camCtx.stroke();
+      }
+    }
+  } else { gestureHeldSince=null; gestureConsumed=false; }
+}
+
+function dispatchHand(hd){
+  try{
+    if(activeGameId===null){
+      menuIndex = clamp(Math.floor(hd.dispNy*GAMES.length), 0, GAMES.length-1);
+      handleHoldConfirm(hd);
+      handHintText.textContent = 'aim: '+GAMES[menuIndex].name;
+    } else {
+      const g = GAMES[activeGameId];
+      if(g.state==='playing'){
+        g.onHandFrame && g.onHandFrame(hd);
+        handHintText.textContent = g.gestureStatusText ? g.gestureStatusText(hd) : (hd.fingerCount+' fingers');
+      } else {
+        handleHoldConfirm(hd);
+        handHintText.textContent = 'fist to '+(g.state==='ready'?'start':'retry');
+      }
+    }
+  } catch(err){ console.error('hand dispatch error:', err); }
+}
+
+function onHandResults(results){
+  camCtx.save();
+  camCtx.clearRect(0,0,camOverlay.width, camOverlay.height);
+  camCtx.translate(camOverlay.width, 0);
+  camCtx.scale(-1,1);
+
+  if(results.multiHandLandmarks && results.multiHandLandmarks.length>0){
+    handHint.classList.add('ok');
+    noHandSince = null;
+    const lm = results.multiHandLandmarks[0];
+    const pattern = fingerPattern(lm);
+    const fingerCount = countExtended(pattern);
+    let sx=0, sy=0;
+    [0,5,9,13,17].forEach(i=>{ sx+=lm[i].x; sy+=lm[i].y; });
+    const nx=sx/5, ny=sy/5;
+    const dispNx=1-nx, dispNy=ny;
+    const indexTip = { x: 1-lm[8].x, y: lm[8].y };
+    const isFist = fingerCount===0;
+    const fistJustClosed = isFist && !prevIsFist;
+    prevIsFist = isFist;
+    const now = performance.now();
+    const hd = {
+      now, lm, pattern, fingerCount, isFist, fistJustClosed,
+      dispNx, dispNy, indexTip,
+      px: nx*camOverlay.width, py: ny*camOverlay.height
+    };
+    dispatchHand(hd);
+
+    try{
+      if(window.drawConnectors && window.HAND_CONNECTIONS){
+        drawConnectors(camCtx, lm, HAND_CONNECTIONS, { color:'#9be564', lineWidth:1.5 });
+        drawLandmarks(camCtx, lm, { color:'#2b3a0a', radius:1.5, lineWidth:1 });
+      }
+    } catch(drawErr){ console.warn('landmark drawing skipped:', drawErr); }
+  } else {
+    handHint.classList.remove('ok');
+    prevIsFist = false;
+    if(noHandSince===null) noHandSince = performance.now();
+    const waited = performance.now()-noHandSince;
+    handHintText.textContent = waited>4000 ? 'move closer / more light' : 'no hand';
+    gestureHeldSince=null; gestureConsumed=false;
+  }
+  camCtx.restore();
+}
+
+document.getElementById('startCamBtn').addEventListener('click', async ()=>{
+  camErr.textContent = '';
+  try{
+    if(typeof Hands === 'undefined'){
+      throw new Error('MediaPipe scripts did not load (blocked by ad-blocker, firewall, or offline CDN access).');
+    }
+    
+// v2 controls wiring
+(function wireV2(){
+  const btnSound=document.getElementById('btnSound');
+  const btnPause=document.getElementById('btnPause');
+  const btnHelp=document.getElementById('btnHelp');
+  const btnMenuTop=document.getElementById('btnMenuTop');
+  const resumeBtn=document.getElementById('resumeBtn');
+  const quitBtn=document.getElementById('quitBtn');
+  const helpCloseBtn=document.getElementById('helpCloseBtn');
+  syncSoundBtn();
+  if(btnSound) btnSound.addEventListener('click', toggleSound);
+  if(btnPause) btnPause.addEventListener('click', ()=>{ if(activeGameId!==null) setPaused(); else showToast('Start a game first'); });
+  if(btnHelp) btnHelp.addEventListener('click', ()=>{ const o=document.getElementById('helpOverlay'); if(o) o.classList.toggle('show'); });
+  if(btnMenuTop) btnMenuTop.addEventListener('click', ()=>{ if(activeGameId!==null){ paused=false; backToMenu(); } else showToast('Already in menu'); });
+  if(resumeBtn) resumeBtn.addEventListener('click', ()=>setPaused(false));
+  if(quitBtn) quitBtn.addEventListener('click', ()=>{ paused=false; backToMenu(); });
+  if(helpCloseBtn) helpCloseBtn.addEventListener('click', ()=>{ const o=document.getElementById('helpOverlay'); if(o) o.classList.remove('show'); });
+  document.addEventListener('visibilitychange', ()=>{ if(document.hidden && activeGameId!==null && !paused) setPaused(true); });
+  window.addEventListener('keydown', (e)=>{
+    const k=(e.key||'').toLowerCase();
+    if(k==='m'){ toggleSound(); }
+    else if(k==='p'){ if(activeGameId!==null) setPaused(); }
+    else if(k==='r'){ if(activeGameId!==null) restartCurrentGame(); }
+    else if(k==='h' || k==='?'){ const o=document.getElementById('helpOverlay'); if(o) o.classList.toggle('show'); }
+    else if(k==='escape'){
+      const ho=document.getElementById('helpOverlay');
+      if(ho && ho.classList.contains('show')) { ho.classList.remove('show'); return; }
+      if(activeGameId!==null){ if(paused) setPaused(false); else backToMenu(); }
+    }
+  }, true);
+  // click menu selection
+  if(typeof gameCanvas !== 'undefined' && gameCanvas){
+    gameCanvas.addEventListener('click', (e)=>{
+      if(activeGameId!==null) return;
+      const rect = gameCanvas.getBoundingClientRect();
+      const y = (e.clientY - rect.top) * (CH / rect.height);
+      const rowH=38, top=48; const idx = Math.floor((y - top) / rowH);
+      const footerH=34; const listH = CH - top - footerH; const visibleRows = Math.max(1, Math.floor(listH/rowH));
+      const scrollOffset = clamp(menuIndex - Math.floor(visibleRows/2), 0, Math.max(0, GAMES.length-visibleRows));
+      const real = idx + scrollOffset;
+      if(real>=0 && real < GAMES.length){ menuIndex = real; SFX.select(); updateHud(); }
+    });
+    gameCanvas.addEventListener('dblclick', (e)=>{
+      if(activeGameId!==null) return;
+      const rect = gameCanvas.getBoundingClientRect();
+      const y = (e.clientY - rect.top) * (CH / rect.height);
+      const rowH=38, top=48; const idx = Math.floor((y - top) / rowH);
+      const footerH=34; const listH = CH - top - footerH; const visibleRows = Math.max(1, Math.floor(listH/rowH));
+      const scrollOffset = clamp(menuIndex - Math.floor(visibleRows/2), 0, Math.max(0, GAMES.length-visibleRows));
+      const real = idx + scrollOffset;
+      if(real>=0 && real < GAMES.length){ menuIndex = real; enterGame(real); }
+    });
+  }
+})();
+initHands();
+    let sendFailCount=0;
+    camera = new Camera(camVideo, {
+      onFrame: async ()=>{
+        try{ await hands.send({ image: camVideo }); }
+        catch(sendErr){
+          sendFailCount++;
+          console.error('hands.send failed:', sendErr);
+          if(sendFailCount===1) camErr.textContent = 'Hand model error: '+sendErr.message+'. Check console for details.';
+        }
+      },
+      width:320, height:240
+    });
+    await camera.start();
+    permOverlay.classList.add('hidden');
+  } catch(err){
+    camErr.textContent = 'Camera/hand-tracking failed: '+err.message+'. If you opened this file directly, run it from a local server (e.g. "python3 -m http.server") — browsers block camera on plain file:// pages. Also check that no ad-blocker is blocking cdn.jsdelivr.net.';
+    console.error(err);
+  }
+});
+
+/* =========================================================================
+   PHONE INPUT (keypad + softkeys) — real fallback controller
+   ========================================================================= */
+document.querySelectorAll('.key[data-num]').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    const v = btn.dataset.num;
+    if(v==='star'){ backToMenu(); }
+    else if(v==='hash'){ camWrap.classList.toggle('hidden'); }
+    else { handleDigit(parseInt(v,10)); }
+  });
+});
+document.getElementById('backKey').addEventListener('click', backToMenu);
+document.getElementById('gearKey').addEventListener('click', ()=> camWrap.classList.toggle('hidden'));
+document.getElementById('menuBtn').addEventListener('click', backToMenu);
+
+/* keyboard fallback */
+window.addEventListener('keydown', (e)=>{
+  const code = e.code;
+  if(code==='Escape' || code==='Backspace'){ e.preventDefault(); backToMenu(); return; }
+  if(activeGameId===null){
+    if(code.startsWith('Digit')){
+      const n = parseInt(code.slice(5),10);
+      if(n>=1 && n<=9){ e.preventDefault(); enterGame(n-1); }
+      else if(n===0 && GAMES.length>=10){ e.preventDefault(); enterGame(9); }
+    } else if(code==='ArrowUp'){ menuIndex = clamp(menuIndex-1,0,GAMES.length-1); }
+    else if(code==='ArrowDown'){ menuIndex = clamp(menuIndex+1,0,GAMES.length-1); }
+    else if(code==='Enter' || code==='Space'){ e.preventDefault(); enterGame(menuIndex); }
+    return;
+  }
+  const g = GAMES[activeGameId];
+  if(g.state!=='playing'){
+    if(code==='Enter' || code==='Space'){ e.preventDefault(); g.confirmGesture(); }
+    else if(code.startsWith('Digit')){
+      const n = parseInt(code.slice(5),10);
+      if(n===5) g.confirmGesture();
+    }
+    return;
+  }
+  if(code==='Space') e.preventDefault();
+  if(code.startsWith('Digit')){
+    const n = parseInt(code.slice(5),10);
+    g.onDigit && g.onDigit(n);
+  }
+  g.onKeyDown && g.onKeyDown(code, e);
+});
+window.addEventListener('keyup', (e)=>{
+  if(activeGameId===null) return;
+  const g = GAMES[activeGameId];
+  g.onKeyUp && g.onKeyUp(e.code);
+});
+
+/* mouse fallback for Fruit Ninja slicing */
+let mouseDown = false;
+gameCanvas.addEventListener('mousedown', (e)=>{ mouseDown = true; });
+window.addEventListener('mouseup', ()=>{ mouseDown = false; });
+gameCanvas.addEventListener('mousemove', (e)=>{
+  if(activeGameId===null) return;
+  const g = GAMES[activeGameId];
+  if(g.id!=='fruit' || g.state!=='playing' || !g.onMouseMove) return;
+  const rect = gameCanvas.getBoundingClientRect();
+  const x = (e.clientX-rect.left) * (CW/rect.width);
+  const y = (e.clientY-rect.top) * (CH/rect.height);
+  g.onMouseMove(x,y,mouseDown);
+});
+
+updateLegend();
+</script>
+</body>
+</html>

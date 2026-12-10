@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Nokia Hand Arcade — 6 games, gesture control</title>
+<title>Nokia Hand Arcade v2 — 11 games, hand gesture control</title>
+<meta name="description" content="11 browser mini-games controlled by hand gestures via webcam (MediaPipe). v2 adds sound, persistent high scores, pause, keyboard shortcuts, help overlay, and polish.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -150,12 +151,40 @@
 
   <!-- ============ CONSOLE: the real functional game area, beside the phone ============ -->
   <div class="console">
+    <div class="v2-topbar">
+      <span id="v2TopInfo">NOKIA HAND ARCADE v2 · 11 GAMES</span>
+      <div class="btns">
+        <button class="mini-btn" id="btnSound" title="Mute/unmute (M)">SND:ON</button>
+        <button class="mini-btn" id="btnPause" title="Pause (P)">PAUSE</button>
+        <button class="mini-btn" id="btnHelp" title="Help (H)">HELP</button>
+        <button class="mini-btn" id="btnMenuTop" title="Menu (Esc)">MENU</button>
+      </div>
+    </div>
     <div class="console-header">
       <div class="title"><span class="icon" id="hdrIcon">🎮</span><span id="hdrName">MENU</span></div>
       <button id="menuBtn">‹ MENU</button>
     </div>
     <div class="console-screen">
-      <canvas id="game" width="380" height="460"></canvas>
+      <canvas id="game" width="380" height="460" tabindex="0"></canvas>
+      <div class="v2-overlay" id="pauseOverlay">
+        <h2>PAUSED</h2>
+        <p>Press P / Esc to resume, or use buttons below.</p>
+        <div class="row">
+          <button class="mini-btn" id="resumeBtn">RESUME</button>
+          <button class="mini-btn" id="quitBtn">QUIT TO MENU</button>
+        </div>
+      </div>
+      <div class="v2-overlay" id="helpOverlay">
+        <h2>HELP</h2>
+        <p style="text-align:left">
+          Menu: move hand up/down to highlight, hold fist to select.<br>
+          Keyboard: Up/Down highlight, Enter/Space select, 1-9/0 quick-pick.<br>
+          In game: P pause, R restart, M mute, Esc menu.<br>
+          Each game shows its own gesture/key legend below.
+        </p>
+        <div class="row"><button class="mini-btn" id="helpCloseBtn">CLOSE</button></div>
+      </div>
+      <div class="v2-toast" id="toast"></div>
       <div id="scanlines"></div>
       <div id="camWrap">
         <video id="camVideo" autoplay playsinline muted></video>
@@ -172,6 +201,7 @@
       </div>
     </div>
 
+    <div class="v2-hud"><span id="hudHint">Hand control ready</span><span id="hudHigh">HI: -</span></div>
     <div class="legend-panel">
       <h3 id="legendTitle">HOW TO PLAY — MENU</h3>
       <div class="legend-cols">
@@ -1235,6 +1265,123 @@ function makeHockeyGame(){
 /* =========================================================================
    GAME MANAGER
    ========================================================================= */
+
+/* =========================
+   v2 UPGRADE LAYER
+   - WebAudio SFX + mute
+   - per-game high scores (localStorage)
+   - pause/resume overlay
+   - keyboard shortcuts + menu click
+   - toast + HUD updates
+   - safer camera start
+   ========================= */
+const STORE_KEY = 'nokiaHandArcade.v2';
+const store = (function(){ try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch(e){ return {}; } })();
+if(!store.high) store.high = {};
+if(!store.settings) store.settings = { sound:true };
+if(!store.stats) store.stats = { plays:0, totalScore:0 };
+function saveStore(){ try{ localStorage.setItem(STORE_KEY, JSON.stringify(store)); }catch(e){} }
+function getHigh(id){ return store.high[id] || 0; }
+function commitHigh(id, score){ if(typeof score!=='number' || !isFinite(score)) return false; if(score > getHigh(id)){ store.high[id]=score; saveStore(); return true; } return false; }
+
+let muted = !(store.settings.sound !== false);
+let audioCtx = null;
+function ensureAudio(){ if(muted) return; if(!audioCtx){ const AC = window.AudioContext||window.webkitAudioContext; if(AC) audioCtx = new AC(); } if(audioCtx && audioCtx.state==='suspended') audioCtx.resume().catch(()=>{}); }
+function beep(freq=440,dur=0.07,type='square',vol=0.03,slide=0){
+  if(muted) return; ensureAudio(); if(!audioCtx) return;
+  try {
+    const o=audioCtx.createOscillator(); const g=audioCtx.createGain();
+    o.type=type; o.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(40,freq+slide), audioCtx.currentTime+dur);
+    g.gain.setValueAtTime(0.0001,audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(vol,audioCtx.currentTime+0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001,audioCtx.currentTime+dur);
+    o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime+dur+0.02);
+  } catch(e){}
+}
+const SFX = {
+  select(){ beep(660,0.05,'square',0.03,120); },
+  confirm(){ beep(440,0.06,'square',0.03,80); setTimeout(()=>beep(700,0.08,'square',0.03,120),60); },
+  back(){ beep(220,0.07,'square',0.03,-40); },
+  score(){ beep(880,0.06,'square',0.03,180); },
+  hit(){ beep(120,0.14,'sawtooth',0.04,-60); },
+  over(){ beep(180,0.12,'sawtooth',0.05,-80); setTimeout(()=>beep(120,0.16,'sawtooth',0.04,-40),90); },
+  pause(){ beep(330,0.05,'triangle',0.03,0); },
+  start(){ beep(440,0.05,'square',0.03,100); setTimeout(()=>beep(660,0.07,'square',0.03,100),70); }
+};
+
+function showToast(msg, ms=1400){
+  const t = document.getElementById('toast'); if(!t) return;
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(showToast._t); showToast._t = setTimeout(()=>t.classList.remove('show'), ms);
+}
+
+let paused = false;
+let gameOverSeen = false;
+let lastObservedScore = null;
+
+function currentGameMeta(){ return (activeGameId != null && GAMES[activeGameId]) ? GAMES[activeGameId] : null; }
+function currentGameId(){ const g=currentGameMeta(); return g ? g.id : null; }
+
+function syncSoundBtn(){ const b=document.getElementById('btnSound'); if(b) b.textContent = muted ? 'SND:OFF' : 'SND:ON'; }
+function toggleSound(){ muted = !muted; store.settings.sound = !muted; saveStore(); syncSoundBtn(); if(!muted){ ensureAudio(); beep(660,0.05,'square',0.03); } showToast(muted?'Sound off':'Sound on'); }
+
+function setPaused(v){
+  if(activeGameId === null) return;
+  paused = (typeof v === 'boolean') ? v : !paused;
+  const o = document.getElementById('pauseOverlay'); if(o) o.classList.toggle('show', paused);
+  const b = document.getElementById('btnPause'); if(b) b.textContent = paused ? 'RESUME' : 'PAUSE';
+  SFX.pause();
+  showToast(paused ? 'Paused' : 'Resumed');
+}
+
+function updateHud(){
+  const hudHigh = document.getElementById('hudHigh');
+  const hudHint = document.getElementById('hudHint');
+  if(activeGameId === null){
+    if(hudHigh) hudHigh.textContent = 'GAMES: ' + GAMES.length;
+    if(hudHint) hudHint.textContent = 'Menu: Up/Down or hand, fist hold to select. 1-9/0 quick pick.';
+  } else {
+    const g = GAMES[activeGameId];
+    const hi = getHigh(g.id);
+    if(hudHigh) hudHigh.textContent = 'HI: ' + hi;
+    if(hudHint) hudHint.textContent = (g.legend && g.legend.gestures ? ('Gestures: ' + g.legend.gestures[0]) : 'Play!');
+  }
+}
+
+function observeScore(){
+  if(activeGameId === null) return;
+  const g = GAMES[activeGameId];
+  if(!g) return;
+  const s = (typeof g.scoreText === 'function') ? Number(String(g.scoreText()).replace(/[^0-9.-]/g,'')) : NaN;
+  const over = (g.state === 'gameover' || g.state === 'dead' || g.state === 'over') || (typeof g.isOver === 'function' && g.isOver());
+  if(Number.isFinite(s)){
+    if(lastObservedScore !== null && s > lastObservedScore) SFX.score();
+    lastObservedScore = s;
+    const hudHigh = document.getElementById('hudHigh');
+    if(hudHigh) hudHigh.textContent = 'HI: ' + Math.max(getHigh(g.id), s) + '  SCORE: ' + s;
+  }
+  if(over && !gameOverSeen){
+    gameOverSeen = true;
+    SFX.over();
+    if(Number.isFinite(s)){
+      const isNew = commitHigh(g.id, s);
+      store.stats.totalScore = (store.stats.totalScore||0) + Math.max(0,s);
+      saveStore();
+      showToast(isNew ? ('NEW HIGH SCORE: ' + s + '!') : ('Score: ' + s + ' (HI ' + getHigh(g.id) + ')'), 2000);
+    } else {
+      showToast('Game over - R to restart', 1600);
+    }
+  }
+  if(!over) gameOverSeen = false;
+}
+
+function restartCurrentGame(){
+  if(activeGameId === null) return;
+  const idx = activeGameId;
+  enterGame(idx);
+  showToast('Restarted');
+}
 const GAMES = [
   makeSnakeGame(), makeFlappyGame(), makeFruitGame(), makePongGame(), makeWhackGame(), makeRpsGame(),
   makeBreakoutGame(), makeInvadersGame(), makeSimonGame(), makeDodgeGame(), makeHockeyGame()
@@ -1266,20 +1413,35 @@ function updateLegend(){
 function enterGame(idx){
   activeGameId = idx;
   GAMES[idx].init();
+  paused = false; gameOverSeen = false; lastObservedScore = null;
+  const o=document.getElementById('pauseOverlay'); if(o) o.classList.remove('show');
+  const b=document.getElementById('btnPause'); if(b) b.textContent='PAUSE';
+  store.stats.plays = (store.stats.plays||0) + 1; saveStore();
   updateLegend();
+  updateHud();
+  ensureAudio();
+  SFX.start();
+  showToast('Go! ' + GAMES[idx].name, 900);
 }
 function backToMenu(){
   activeGameId = null;
+  paused = false; gameOverSeen = false; lastObservedScore = null;
+  const o=document.getElementById('pauseOverlay'); if(o) o.classList.remove('show');
+  const b=document.getElementById('btnPause'); if(b) b.textContent='PAUSE';
   updateLegend();
+  updateHud();
+  SFX.back();
+  showToast('Menu');
 }
 function handleDigit(n){
+  ensureAudio();
   if(activeGameId===null){
-    if(n>=1 && n<=9) enterGame(n-1);
-    else if(n===0 && GAMES.length>=10) enterGame(9);
+    if(n>=1 && n<=9){ enterGame(n-1); }
+    else if(n===0 && GAMES.length>=10){ enterGame(9); }
   } else {
     const g = GAMES[activeGameId];
     if(g.state!=='playing'){
-      if(n===5) g.confirmGesture();
+      if(n===5) { g.confirmGesture(); SFX.confirm(); }
     } else if(g.onDigit){
       g.onDigit(n);
     }
@@ -1330,9 +1492,18 @@ function mainLoop(now){
     if(activeGameId===null){ drawMenu(); }
     else {
       const g = GAMES[activeGameId];
-      g.tick && g.tick(now);
+      if(!paused){ g.tick && g.tick(now); }
       g.draw();
+      if(paused){
+        ctx.save();
+        ctx.fillStyle='rgba(15,24,6,0.35)'; ctx.fillRect(0,0,CW,CH);
+        ctx.fillStyle='#9bbc0f'; ctx.font='20px "Press Start 2P", monospace';
+        ctx.textAlign='center'; ctx.textBaseline='middle';
+        ctx.fillText('PAUSED', CW/2, CH/2);
+        ctx.restore();
+      }
       phoneScore.textContent = g.scoreText ? g.scoreText() : '-';
+      observeScore();
     }
   } catch(err){ console.error('game loop error:', err); }
   requestAnimationFrame(mainLoop);
@@ -1440,7 +1611,62 @@ document.getElementById('startCamBtn').addEventListener('click', async ()=>{
     if(typeof Hands === 'undefined'){
       throw new Error('MediaPipe scripts did not load (blocked by ad-blocker, firewall, or offline CDN access).');
     }
-    initHands();
+    
+// v2 controls wiring
+(function wireV2(){
+  const btnSound=document.getElementById('btnSound');
+  const btnPause=document.getElementById('btnPause');
+  const btnHelp=document.getElementById('btnHelp');
+  const btnMenuTop=document.getElementById('btnMenuTop');
+  const resumeBtn=document.getElementById('resumeBtn');
+  const quitBtn=document.getElementById('quitBtn');
+  const helpCloseBtn=document.getElementById('helpCloseBtn');
+  syncSoundBtn();
+  if(btnSound) btnSound.addEventListener('click', toggleSound);
+  if(btnPause) btnPause.addEventListener('click', ()=>{ if(activeGameId!==null) setPaused(); else showToast('Start a game first'); });
+  if(btnHelp) btnHelp.addEventListener('click', ()=>{ const o=document.getElementById('helpOverlay'); if(o) o.classList.toggle('show'); });
+  if(btnMenuTop) btnMenuTop.addEventListener('click', ()=>{ if(activeGameId!==null){ paused=false; backToMenu(); } else showToast('Already in menu'); });
+  if(resumeBtn) resumeBtn.addEventListener('click', ()=>setPaused(false));
+  if(quitBtn) quitBtn.addEventListener('click', ()=>{ paused=false; backToMenu(); });
+  if(helpCloseBtn) helpCloseBtn.addEventListener('click', ()=>{ const o=document.getElementById('helpOverlay'); if(o) o.classList.remove('show'); });
+  document.addEventListener('visibilitychange', ()=>{ if(document.hidden && activeGameId!==null && !paused) setPaused(true); });
+  window.addEventListener('keydown', (e)=>{
+    const k=(e.key||'').toLowerCase();
+    if(k==='m'){ toggleSound(); }
+    else if(k==='p'){ if(activeGameId!==null) setPaused(); }
+    else if(k==='r'){ if(activeGameId!==null) restartCurrentGame(); }
+    else if(k==='h' || k==='?'){ const o=document.getElementById('helpOverlay'); if(o) o.classList.toggle('show'); }
+    else if(k==='escape'){
+      const ho=document.getElementById('helpOverlay');
+      if(ho && ho.classList.contains('show')) { ho.classList.remove('show'); return; }
+      if(activeGameId!==null){ if(paused) setPaused(false); else backToMenu(); }
+    }
+  }, true);
+  // click menu selection
+  if(typeof gameCanvas !== 'undefined' && gameCanvas){
+    gameCanvas.addEventListener('click', (e)=>{
+      if(activeGameId!==null) return;
+      const rect = gameCanvas.getBoundingClientRect();
+      const y = (e.clientY - rect.top) * (CH / rect.height);
+      const rowH=38, top=48; const idx = Math.floor((y - top) / rowH);
+      const footerH=34; const listH = CH - top - footerH; const visibleRows = Math.max(1, Math.floor(listH/rowH));
+      const scrollOffset = clamp(menuIndex - Math.floor(visibleRows/2), 0, Math.max(0, GAMES.length-visibleRows));
+      const real = idx + scrollOffset;
+      if(real>=0 && real < GAMES.length){ menuIndex = real; SFX.select(); updateHud(); }
+    });
+    gameCanvas.addEventListener('dblclick', (e)=>{
+      if(activeGameId!==null) return;
+      const rect = gameCanvas.getBoundingClientRect();
+      const y = (e.clientY - rect.top) * (CH / rect.height);
+      const rowH=38, top=48; const idx = Math.floor((y - top) / rowH);
+      const footerH=34; const listH = CH - top - footerH; const visibleRows = Math.max(1, Math.floor(listH/rowH));
+      const scrollOffset = clamp(menuIndex - Math.floor(visibleRows/2), 0, Math.max(0, GAMES.length-visibleRows));
+      const real = idx + scrollOffset;
+      if(real>=0 && real < GAMES.length){ menuIndex = real; enterGame(real); }
+    });
+  }
+})();
+initHands();
     let sendFailCount=0;
     camera = new Camera(camVideo, {
       onFrame: async ()=>{
